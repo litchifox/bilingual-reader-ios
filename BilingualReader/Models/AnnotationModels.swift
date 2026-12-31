@@ -82,6 +82,11 @@ struct BookBookmark: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+struct PDFPageHighlightRects: Codable, Hashable, Sendable {
+    let pageIndex: Int
+    let rects: [[Double]]
+}
+
 struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
     let id: UUID
     let bookId: String
@@ -97,12 +102,13 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
     let quote: String
     var note: String
     let pdfRects: [[Double]]?
+    let pdfPageRects: [PDFPageHighlightRects]?
     let createdAt: Date
     var updatedAt: Date
 
     enum CodingKeys: String, CodingKey {
         case id, bookId, format, chapterIndex, chapterId, chapterTitle, blockId
-        case language, utf16Start, utf16Length, color, quote, note, pdfRects, createdAt, updatedAt
+        case language, utf16Start, utf16Length, color, quote, note, pdfRects, pdfPageRects, createdAt, updatedAt
     }
 
     init(
@@ -120,6 +126,7 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
         quote: String,
         note: String = "",
         pdfRects: [[Double]]? = nil,
+        pdfPageRects: [PDFPageHighlightRects]? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -136,7 +143,8 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
         self.color = color
         self.quote = quote
         self.note = note
-        self.pdfRects = pdfRects
+        self.pdfRects = pdfRects ?? pdfPageRects?.first?.rects
+        self.pdfPageRects = pdfPageRects
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -151,6 +159,7 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
         chapterTitle = try c.decode(String.self, forKey: .chapterTitle)
         blockId = try c.decode(String.self, forKey: .blockId)
         pdfRects = try c.decodeIfPresent([[Double]].self, forKey: .pdfRects)
+        pdfPageRects = try c.decodeIfPresent([PDFPageHighlightRects].self, forKey: .pdfPageRects)
         if let decodedFormat = try c.decodeIfPresent(BookFormat.self, forKey: .format) {
             format = decodedFormat
         } else {
@@ -158,7 +167,7 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
                 language: language,
                 chapterId: chapterId,
                 blockId: blockId,
-                pdfRects: pdfRects
+                pdfRects: pdfRects ?? pdfPageRects?.first?.rects
             )
         }
         utf16Start = try c.decode(Int.self, forKey: .utf16Start)
@@ -168,6 +177,17 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
         note = try c.decode(String.self, forKey: .note)
         createdAt = try c.decode(Date.self, forKey: .createdAt)
         updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+    }
+
+    /// Returns per-page highlight rects (supporting both multi-page highlights and legacy single-page `pdfRects`).
+    var resolvedPDFPageRects: [PDFPageHighlightRects] {
+        if let pdfPageRects, !pdfPageRects.isEmpty {
+            return pdfPageRects
+        }
+        if let pdfRects, !pdfRects.isEmpty {
+            return [PDFPageHighlightRects(pageIndex: chapterIndex, rects: pdfRects)]
+        }
+        return []
     }
 
     static func inferLegacyFormat(

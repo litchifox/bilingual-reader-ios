@@ -65,8 +65,12 @@ enum JSONPaginationEngine {
         hasher.combine(chapter.title.zh)
         for block in chapter.blocks {
             hasher.combine(block.id)
-            hasher.combine(block.en.utf16.count)
-            hasher.combine(block.zh.utf16.count)
+            hasher.combine(block.type)
+            hasher.combine(block.en)
+            hasher.combine(block.zh)
+            hasher.combine(block.attribution?.en)
+            hasher.combine(block.attribution?.zh)
+            hasher.combine(block.footnotes)
         }
         let contentSig = hasher.finalize()
 

@@ -106,36 +106,108 @@ final class LibraryStore {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    /// Builds a mapping from backup `oldBookId -> currentBookId` by matching ID, slug,
-    /// SHA-256 content fingerprint (for re-imported local files), or normalized title.
+    /// Builds a safe mapping from backup `oldBookId -> currentBookId` by matching ID, slug,
+    /// or SHA-256 content fingerprint. Title fallback is strictly guarded: forbidden when
+    /// fingerprints conflict, rejected if authors conflict, and only allowed on unique 1-to-1 matches.
     func resolveBookIdMapping(for entries: [BookMetadataBackup]) -> [String: String] {
         var mapping: [String: String] = [:]
+        var claimedTargetIds: Set<String> = []
+        var unresolved: [BookMetadataBackup] = []
+
+        func fingerprintsConflict(_ entry: BookMetadataBackup, _ book: LibraryBook) -> Bool {
+            guard let ef = entry.contentFingerprint, !ef.isEmpty,
+                  let bf = book.contentFingerprint, !bf.isEmpty else {
+                return false
+            }
+            return ef != bf
+        }
+
+        func authorsConflict(_ entry: BookMetadataBackup, _ book: LibraryBook) -> Bool {
+            if let eaZh = entry.authorZh?.trimmingCharacters(in: .whitespacesAndNewlines), !eaZh.isEmpty,
+               !book.authorZh.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               eaZh.caseInsensitiveCompare(book.authorZh) != .orderedSame {
+                return true
+            }
+            if let eaEn = entry.authorEn?.trimmingCharacters(in: .whitespacesAndNewlines), !eaEn.isEmpty,
+               !book.authorEn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               eaEn.caseInsensitiveCompare(book.authorEn) != .orderedSame {
+                return true
+            }
+            return false
+        }
+
+        // Pass 1: High-confidence matches (exact ID, non-local slug, SHA-256 fingerprint)
         for entry in entries {
-            if let exact = books.first(where: { $0.id == entry.bookId }) {
+            if let exact = books.first(where: { $0.id == entry.bookId && !claimedTargetIds.contains($0.id) }),
+               !fingerprintsConflict(entry, exact) {
                 mapping[entry.bookId] = exact.id
+                claimedTargetIds.insert(exact.id)
                 continue
             }
             if !entry.slug.isEmpty,
                !entry.slug.hasPrefix("local-"),
-               let bySlug = books.first(where: { $0.slug == entry.slug }) {
+               let bySlug = books.first(where: { $0.slug == entry.slug && !claimedTargetIds.contains($0.id) }),
+               !fingerprintsConflict(entry, bySlug) {
                 mapping[entry.bookId] = bySlug.id
+                claimedTargetIds.insert(bySlug.id)
                 continue
             }
             if let fp = entry.contentFingerprint, !fp.isEmpty,
-               let byFingerprint = books.first(where: { $0.contentFingerprint == fp }) {
+               let byFingerprint = books.first(where: { $0.contentFingerprint == fp && !claimedTargetIds.contains($0.id) }) {
                 mapping[entry.bookId] = byFingerprint.id
+                claimedTargetIds.insert(byFingerprint.id)
                 continue
             }
-            if let titleZh = entry.titleZh, !titleZh.isEmpty,
-               let byZh = books.first(where: { !$0.titleZh.isEmpty && $0.titleZh.caseInsensitiveCompare(titleZh) == .orderedSame }) {
-                mapping[entry.bookId] = byZh.id
-                continue
+            unresolved.append(entry)
+        }
+
+        // Pass 2: Guarded unique-title fallback (only when backup/local have no conflicting fingerprints & title is unique)
+        let titleZhCounts = Dictionary(
+            unresolved.compactMap { $0.titleZh?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+                .map { ($0, 1) },
+            uniquingKeysWith: +
+        )
+        let titleEnCounts = Dictionary(
+            unresolved.compactMap { $0.titleEn?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+                .map { ($0, 1) },
+            uniquingKeysWith: +
+        )
+
+        for entry in unresolved {
+            let candidates = books.filter {
+                !claimedTargetIds.contains($0.id)
+                && !fingerprintsConflict(entry, $0)
+                && !authorsConflict(entry, $0)
             }
-            if let titleEn = entry.titleEn, !titleEn.isEmpty,
-               let byEn = books.first(where: { !$0.titleEn.isEmpty && $0.titleEn.caseInsensitiveCompare(titleEn) == .orderedSame }) {
-                mapping[entry.bookId] = byEn.id
-                continue
+
+            if let rawZh = entry.titleZh?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawZh.isEmpty,
+               (titleZhCounts[rawZh.lowercased()] ?? 0) == 1 {
+                let matches = candidates.filter {
+                    !$0.titleZh.isEmpty && $0.titleZh.caseInsensitiveCompare(rawZh) == .orderedSame
+                }
+                if matches.count == 1, let unique = matches.first {
+                    mapping[entry.bookId] = unique.id
+                    claimedTargetIds.insert(unique.id)
+                    continue
+                }
             }
+
+            if let rawEn = entry.titleEn?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawEn.isEmpty,
+               (titleEnCounts[rawEn.lowercased()] ?? 0) == 1 {
+                let matches = candidates.filter {
+                    !$0.titleEn.isEmpty && $0.titleEn.caseInsensitiveCompare(rawEn) == .orderedSame
+                }
+                if matches.count == 1, let unique = matches.first {
+                    mapping[entry.bookId] = unique.id
+                    claimedTargetIds.insert(unique.id)
+                    continue
+                }
+            }
+
             mapping[entry.bookId] = entry.bookId
         }
         return mapping
@@ -692,13 +764,31 @@ final class LibraryStore {
         // Reuse existing local book entry if the exact same file fingerprint was already imported
         if let fingerprint,
            let existingIdx = books.firstIndex(where: { $0.contentFingerprint == fingerprint }) {
-            books[existingIdx].assets[format] = BookAssetRef(
-                format: format,
-                localRelativePath: relativePath,
-                remoteRepoPath: books[existingIdx].assets[format]?.remoteRepoPath,
-                remoteSHA: books[existingIdx].assets[format]?.remoteSHA,
-                cachedSHA: "local"
-            )
+            let existingBook = books[existingIdx]
+            let existingAsset = existingBook.assets[format]
+
+            if let existingLocalURL = localFileURL(for: existingBook, format: format) {
+                // Existing cached copy is intact: remove the newly copied duplicate file/folder to avoid disk bloat
+                try? FileManager.default.removeItem(at: destination.deletingLastPathComponent())
+                _ = existingLocalURL
+            } else {
+                // Old copy was missing or this is a new format ref: clean up stale path if any and keep the new copy
+                if let staleRel = existingAsset?.localRelativePath, staleRel != relativePath {
+                    let staleURL = libraryDir.appendingPathComponent(staleRel)
+                    try? FileManager.default.removeItem(at: staleURL)
+                    let staleParent = staleURL.deletingLastPathComponent()
+                    if staleParent.deletingLastPathComponent().lastPathComponent == "Imported" {
+                        try? FileManager.default.removeItem(at: staleParent)
+                    }
+                }
+                books[existingIdx].assets[format] = BookAssetRef(
+                    format: format,
+                    localRelativePath: relativePath,
+                    remoteRepoPath: existingAsset?.remoteRepoPath,
+                    remoteSHA: existingAsset?.remoteSHA,
+                    cachedSHA: "local"
+                )
+            }
             books[existingIdx].updatedAt = Date()
             persistCatalog()
             return books[existingIdx]

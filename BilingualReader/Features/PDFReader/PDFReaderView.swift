@@ -20,6 +20,16 @@ struct PDFSelectionPayload: Equatable {
     let pageIndex: Int
     let quote: String
     let rects: [[Double]]
+    let pageRects: [PDFPageHighlightRects]
+
+    var pageRangeLabel: String {
+        guard let first = pageRects.first?.pageIndex,
+              let last = pageRects.last?.pageIndex,
+              last > first else {
+            return "第 \(pageIndex + 1) 页"
+        }
+        return "第 \(first + 1)–\(last + 1) 页"
+    }
 }
 
 struct PDFKitViewRepresentable: UIViewRepresentable {
@@ -225,7 +235,7 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
                   let sel = pdfView.currentSelection,
                   let rawText = sel.string?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !rawText.isEmpty,
-                  let firstPage = sel.pages.first else {
+                  !sel.pages.isEmpty else {
                 if hadSelection {
                     hadSelection = false
                     lastSelectionClearedAt = Date()
@@ -237,25 +247,48 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
             }
             hadSelection = true
 
-            let pageIndex = doc.index(for: firstPage)
-            guard pageIndex != NSNotFound else { return }
+            let sortedPages: [(index: Int, page: PDFPage)] = sel.pages
+                .compactMap { page in
+                    let idx = doc.index(for: page)
+                    return idx == NSNotFound ? nil : (idx, page)
+                }
+                .sorted { $0.index < $1.index }
+
+            guard let firstEntry = sortedPages.first else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.onSelectionChanged(nil)
+                }
+                return
+            }
 
             let lineSelections = sel.selectionsByLine()
-            var rects: [[Double]] = []
-            for lineSel in lineSelections {
-                if lineSel.pages.contains(firstPage) {
-                    let b = lineSel.bounds(for: firstPage)
+            var pageRectGroups: [PDFPageHighlightRects] = []
+            for entry in sortedPages {
+                var pageRects: [[Double]] = []
+                for lineSel in lineSelections where lineSel.pages.contains(entry.page) {
+                    let b = lineSel.bounds(for: entry.page)
                     if b.width > 0 && b.height > 0 {
-                        rects.append([Double(b.origin.x), Double(b.origin.y), Double(b.size.width), Double(b.size.height)])
+                        pageRects.append([Double(b.origin.x), Double(b.origin.y), Double(b.size.width), Double(b.size.height)])
                     }
                 }
-            }
-            if rects.isEmpty {
-                let b = sel.bounds(for: firstPage)
-                rects.append([Double(b.origin.x), Double(b.origin.y), Double(b.size.width), Double(b.size.height)])
+                if pageRects.isEmpty {
+                    let b = sel.bounds(for: entry.page)
+                    if b.width > 0 && b.height > 0 {
+                        pageRects.append([Double(b.origin.x), Double(b.origin.y), Double(b.size.width), Double(b.size.height)])
+                    }
+                }
+                if !pageRects.isEmpty {
+                    pageRectGroups.append(PDFPageHighlightRects(pageIndex: entry.index, rects: pageRects))
+                }
             }
 
-            let payload = PDFSelectionPayload(pageIndex: pageIndex, quote: rawText, rects: rects)
+            guard let primaryGroup = pageRectGroups.first else { return }
+            let payload = PDFSelectionPayload(
+                pageIndex: firstEntry.index,
+                quote: rawText,
+                rects: primaryGroup.rects,
+                pageRects: pageRectGroups
+            )
             DispatchQueue.main.async { [weak self] in
                 self?.parent.onSelectionChanged(payload)
             }
@@ -274,17 +307,18 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
                 }
             }
 
-            // Re-apply persisted PDF highlights
+            // Re-apply persisted PDF highlights across all covered pages (supports multi-page highlights)
             for hl in highlights where hl.language == "pdf" {
-                guard let page = document.page(at: hl.chapterIndex),
-                      let rects = hl.pdfRects else { continue }
-                for rect in rects where rect.count == 4 {
-                    let bounds = CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])
-                    let ann = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
-                    ann.color = hl.color.uiBackgroundColor(for: theme).withAlphaComponent(0.45)
-                    ann.userName = "BilingualReaderHL"
-                    ann.contents = hl.note.isEmpty ? hl.quote : hl.note
-                    page.addAnnotation(ann)
+                for pageGroup in hl.resolvedPDFPageRects {
+                    guard let page = document.page(at: pageGroup.pageIndex) else { continue }
+                    for rect in pageGroup.rects where rect.count == 4 {
+                        let bounds = CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])
+                        let ann = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
+                        ann.color = hl.color.uiBackgroundColor(for: theme).withAlphaComponent(0.45)
+                        ann.userName = "BilingualReaderHL"
+                        ann.contents = hl.note.isEmpty ? hl.quote : hl.note
+                        page.addAnnotation(ann)
+                    }
                 }
             }
         }
@@ -470,14 +504,15 @@ struct PDFReaderView: View {
                                 format: .pdf,
                                 chapterIndex: sel.pageIndex,
                                 chapterId: "page-\(sel.pageIndex)",
-                                chapterTitle: "\(title) · 第 \(sel.pageIndex + 1) 页",
+                                chapterTitle: "\(title) · \(sel.pageRangeLabel)",
                                 blockId: "page-\(sel.pageIndex)",
                                 language: "pdf",
                                 range: NSRange(location: 0, length: (sel.quote as NSString).length),
                                 color: color,
                                 quote: sel.quote,
                                 note: "",
-                                pdfRects: sel.rects
+                                pdfRects: sel.rects,
+                                pdfPageRects: sel.pageRects
                             )
                             currentPDFSelection = nil
                             clearSelectionTrigger += 1
@@ -574,10 +609,12 @@ struct PDFReaderView: View {
                     jumpToPage(bm.chapterIndex)
                 },
                 onJumpToHighlight: { hl in
-                    jumpToPage(hl.chapterIndex)
-                    if let firstRect = hl.pdfRects?.first, firstRect.count == 4 {
+                    let firstGroup = hl.resolvedPDFPageRects.first
+                    let targetPage = firstGroup?.pageIndex ?? hl.chapterIndex
+                    jumpToPage(targetPage)
+                    if let firstRect = firstGroup?.rects.first, firstRect.count == 4 {
                         let rect = CGRect(x: firstRect[0], y: firstRect[1], width: firstRect[2], height: firstRect[3])
-                        highlightJumpTarget = (hl.chapterIndex, rect)
+                        highlightJumpTarget = (targetPage, rect)
                         highlightJumpTrigger += 1
                     }
                 }
@@ -591,14 +628,15 @@ struct PDFReaderView: View {
                         format: .pdf,
                         chapterIndex: sel.pageIndex,
                         chapterId: "page-\(sel.pageIndex)",
-                        chapterTitle: "\(title) · 第 \(sel.pageIndex + 1) 页",
+                        chapterTitle: "\(title) · \(sel.pageRangeLabel)",
                         blockId: "page-\(sel.pageIndex)",
                         language: "pdf",
                         range: NSRange(location: 0, length: (sel.quote as NSString).length),
                         color: color,
                         quote: sel.quote,
                         note: note,
-                        pdfRects: sel.rects
+                        pdfRects: sel.rects,
+                        pdfPageRects: sel.pageRects
                     )
                     pendingNoteSelection = nil
                     currentPDFSelection = nil

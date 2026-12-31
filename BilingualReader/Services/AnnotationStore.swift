@@ -131,7 +131,8 @@ final class AnnotationStore {
         color: HighlightColor,
         quote: String,
         note: String = "",
-        pdfRects: [[Double]]? = nil
+        pdfRects: [[Double]]? = nil,
+        pdfPageRects: [PDFPageHighlightRects]? = nil
     ) -> TextHighlight {
         let item = TextHighlight(
             bookId: bookId,
@@ -146,7 +147,8 @@ final class AnnotationStore {
             color: color,
             quote: quote.trimmingCharacters(in: .whitespacesAndNewlines),
             note: note.trimmingCharacters(in: .whitespacesAndNewlines),
-            pdfRects: pdfRects
+            pdfRects: pdfRects,
+            pdfPageRects: pdfPageRects
         )
         highlights.append(item)
         persist()

@@ -1216,4 +1216,171 @@ final class BilingualReaderTests: XCTestCase {
         XCTAssertEqual(rawURL?.absoluteString, "https://raw.githubusercontent.com/litchifox/bilingual-books/main/the-conquest-of-happiness/dist/audio/01-what-makes-people-unhappy.mp3")
         XCTAssertEqual(GitHubLibraryService.authHeaders(config: cfg)["Authorization"], "Bearer ghp_secret")
     }
+
+    @MainActor
+    func testBackupMappingRejectsSameTitleBooksWithConflictingFingerprintsOrAmbiguity() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bk-conflict-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let suite = UserDefaults(suiteName: "test.bk.conflict.\(UUID().uuidString)")!
+        let lib = LibraryStore(documentsDirectory: dir, defaults: suite)
+
+        // Import two distinct local books that share the exact same title
+        let file1 = dir.appendingPathComponent("EditionA.md")
+        try "# Shared Title / 同名书\n\n> Edition A text\n\n版本甲内容\n".write(to: file1, atomically: true, encoding: .utf8)
+        let bookA = try lib.importLocalFile(from: file1)
+
+        let file2 = dir.appendingPathComponent("EditionB.md")
+        try "# Shared Title / 同名书\n\n> Edition B text\n\n版本乙内容\n".write(to: file2, atomically: true, encoding: .utf8)
+        let bookB = try lib.importLocalFile(from: file2)
+        XCTAssertNotEqual(bookA.id, bookB.id)
+
+        // 1. Ambiguous title-only backup must NOT blindly attach to either book
+        let ambiguousEntry = BookMetadataBackup(
+            bookId: "old-ambiguous",
+            slug: "local-ambig",
+            isFavorite: true,
+            category: "测试",
+            contentFingerprint: nil,
+            titleEn: "Shared Title",
+            titleZh: "同名书"
+        )
+        let ambigMap = lib.resolveBookIdMapping(for: [ambiguousEntry])
+        XCTAssertEqual(ambigMap["old-ambiguous"], "old-ambiguous")
+
+        // 2. Conflicting fingerprint with matching title must NOT attach even if unique
+        let uniqueFile = dir.appendingPathComponent("Unique.md")
+        try "# Unique Book / 唯一书名\n\n> Original\n\n原文\n".write(to: uniqueFile, atomically: true, encoding: .utf8)
+        _ = try lib.importLocalFile(from: uniqueFile)
+
+        let conflictingEntry = BookMetadataBackup(
+            bookId: "old-different-edition",
+            slug: "local-diff",
+            isFavorite: false,
+            category: "",
+            contentFingerprint: "00000000000000000000000000000000",
+            titleEn: "Unique Book",
+            titleZh: "唯一书名"
+        )
+        let conflictMap = lib.resolveBookIdMapping(for: [conflictingEntry])
+        XCTAssertEqual(conflictMap["old-different-edition"], "old-different-edition")
+    }
+
+    func testPaginationCacheInvalidatesOnSameLengthContentRevision() {
+        JSONPaginationEngine.clearCache()
+        let spec = JSONPaginationEngine.LayoutSpec(
+            viewportWidth: 393,
+            viewportHeight: 680,
+            readingMode: .bilingual,
+            fontFamily: .literaryMixed,
+            englishFontSize: 16.8,
+            chineseFontSize: 17.5,
+            lineSpacingMultiplier: 1.68,
+            paragraphSpacing: 20,
+            isFirstChapter: false
+        )
+
+        let v1 = BookChapter(
+            id: "01-ch",
+            order: 1,
+            partId: nil,
+            title: BilingualText(en: "Chapter 1", zh: "第一章"),
+            blocks: [BookBlock(id: "b1", type: .paragraph, en: "Alpha beta gamma.", zh: "旧版等长译文。")]
+        )
+        // Exact same UTF-16 length in both en (17 chars) and zh (7 chars), different text
+        let v2 = BookChapter(
+            id: "01-ch",
+            order: 1,
+            partId: nil,
+            title: BilingualText(en: "Chapter 1", zh: "第一章"),
+            blocks: [BookBlock(id: "b1", type: .paragraph, en: "Delta zeta omega.", zh: "新版修订译文。")]
+        )
+        XCTAssertEqual(v1.blocks[0].en.utf16.count, v2.blocks[0].en.utf16.count)
+        XCTAssertEqual(v1.blocks[0].zh.utf16.count, v2.blocks[0].zh.utf16.count)
+
+        let pagesV1 = JSONPaginationEngine.cachedPaginate(bookId: "same-book", chapter: v1, spec: spec)
+        let pagesV2 = JSONPaginationEngine.cachedPaginate(bookId: "same-book", chapter: v2, spec: spec)
+
+        XCTAssertEqual(pagesV1.first?.items.first?.block.en, "Alpha beta gamma.")
+        XCTAssertEqual(pagesV2.first?.items.first?.block.en, "Delta zeta omega.")
+        XCTAssertEqual(pagesV2.first?.items.first?.block.zh, "新版修订译文。")
+    }
+
+    @MainActor
+    func testDuplicateLocalImportLeavesNoOrphanedStorageFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dup-import-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let suite = UserDefaults(suiteName: "test.dup.import.\(UUID().uuidString)")!
+        let lib = LibraryStore(documentsDirectory: dir, defaults: suite)
+
+        let srcFile = dir.appendingPathComponent("Repeat.md")
+        try "# Repeat Book / 重复导入测试\n\n> Same content\n\n相同内容\n".write(to: srcFile, atomically: true, encoding: .utf8)
+
+        let first = try lib.importLocalFile(from: srcFile)
+        let firstPath = first.assets[.markdown]?.localRelativePath
+        XCTAssertNotNil(firstPath)
+
+        // Import the exact same file 3 more times
+        for _ in 0..<3 {
+            let again = try lib.importLocalFile(from: srcFile)
+            XCTAssertEqual(again.id, first.id)
+            XCTAssertEqual(again.assets[.markdown]?.localRelativePath, firstPath)
+        }
+
+        // Verify only 1 folder exists under Library/Imported (no orphaned duplicate copies!)
+        let importedDir = dir.appendingPathComponent("Library/Imported", isDirectory: true)
+        let folders = try FileManager.default.contentsOfDirectory(atPath: importedDir.path)
+        XCTAssertEqual(folders.count, 1)
+    }
+
+    func testMultiPagePDFHighlightPersistenceAndLegacyFallback() throws {
+        // 1. Multi-page highlight preserves rects on both page 2 and page 3 through JSON round-trip
+        let multi = TextHighlight(
+            bookId: "pdf-book",
+            format: .pdf,
+            chapterIndex: 2,
+            chapterId: "page-2",
+            chapterTitle: "Book · 第 3–4 页",
+            blockId: "page-2",
+            language: "pdf",
+            utf16Start: 0,
+            utf16Length: 40,
+            color: .yellow,
+            quote: "Cross page selection text",
+            note: "跨页笔记",
+            pdfPageRects: [
+                PDFPageHighlightRects(pageIndex: 2, rects: [[10, 20, 200, 14]]),
+                PDFPageHighlightRects(pageIndex: 3, rects: [[10, 700, 180, 14], [10, 680, 120, 14]])
+            ]
+        )
+
+        let encoded = try JSONEncoder().encode(multi)
+        let decoded = try JSONDecoder().decode(TextHighlight.self, from: encoded)
+        XCTAssertEqual(decoded.resolvedPDFPageRects.count, 2)
+        XCTAssertEqual(decoded.resolvedPDFPageRects[0].pageIndex, 2)
+        XCTAssertEqual(decoded.resolvedPDFPageRects[1].pageIndex, 3)
+        XCTAssertEqual(decoded.resolvedPDFPageRects[1].rects.count, 2)
+
+        // 2. Legacy single-page highlight (without pdfPageRects) still resolves seamlessly
+        let legacy = TextHighlight(
+            bookId: "pdf-book",
+            format: .pdf,
+            chapterIndex: 5,
+            chapterId: "page-5",
+            chapterTitle: "Book · 第 6 页",
+            blockId: "page-5",
+            language: "pdf",
+            utf16Start: 0,
+            utf16Length: 10,
+            color: .blue,
+            quote: "Legacy PDF",
+            pdfRects: [[12, 34, 100, 16]]
+        )
+        XCTAssertEqual(legacy.resolvedPDFPageRects.count, 1)
+        XCTAssertEqual(legacy.resolvedPDFPageRects[0].pageIndex, 5)
+        XCTAssertEqual(legacy.resolvedPDFPageRects[0].rects, [[12, 34, 100, 16]])
+    }
 }

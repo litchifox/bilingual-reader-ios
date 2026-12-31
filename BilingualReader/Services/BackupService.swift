@@ -25,6 +25,8 @@ struct BookMetadataBackup: Codable, Equatable, Sendable {
     let contentFingerprint: String?
     let titleEn: String?
     let titleZh: String?
+    let authorEn: String?
+    let authorZh: String?
 
     init(
         bookId: String,
@@ -33,7 +35,9 @@ struct BookMetadataBackup: Codable, Equatable, Sendable {
         category: String,
         contentFingerprint: String? = nil,
         titleEn: String? = nil,
-        titleZh: String? = nil
+        titleZh: String? = nil,
+        authorEn: String? = nil,
+        authorZh: String? = nil
     ) {
         self.bookId = bookId
         self.slug = slug
@@ -42,6 +46,8 @@ struct BookMetadataBackup: Codable, Equatable, Sendable {
         self.contentFingerprint = contentFingerprint
         self.titleEn = titleEn
         self.titleZh = titleZh
+        self.authorEn = authorEn
+        self.authorZh = authorZh
     }
 }
 
@@ -94,7 +100,9 @@ enum BackupService {
                 category: book.category,
                 contentFingerprint: book.contentFingerprint,
                 titleEn: book.titleEn,
-                titleZh: book.titleZh
+                titleZh: book.titleZh,
+                authorEn: book.authorEn,
+                authorZh: book.authorZh
             )
         }
         return ReaderBackupPayload(
@@ -278,6 +286,7 @@ enum BackupService {
                 quote: hl.quote,
                 note: hl.note,
                 pdfRects: hl.pdfRects,
+                pdfPageRects: hl.pdfPageRects,
                 createdAt: hl.createdAt,
                 updatedAt: hl.updatedAt
             )

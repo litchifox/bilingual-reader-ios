@@ -4,6 +4,7 @@ struct ReaderSettingsSheet: View {
     @Bindable var settings: ReaderSettings
     var showBilingualScale: Bool = true
     var showTapLookupToggle: Bool = true
+    var showPageTurnToggle: Bool = true
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -16,6 +17,15 @@ struct ReaderSettingsSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
+
+                    if showPageTurnToggle {
+                        Picker("翻页方式", selection: $settings.pageTurnStyle) {
+                            ForEach(PageTurnStyle.allCases) { style in
+                                Text(style.label).tag(style)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
                 }
 
                 Section("阅读主题") {

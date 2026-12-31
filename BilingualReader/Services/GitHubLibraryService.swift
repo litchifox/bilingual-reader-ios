@@ -189,7 +189,17 @@ final class GitHubLibraryService: Sendable {
                 continue
             }
 
-            // 5. <slug>/source/*.pdf or <slug>/dist/*.pdf (discovered on-demand; never auto-downloaded during sync)
+            // 5. <slug>/*-Bilingual.adoc (standalone bilingual AsciiDoc)
+            if parts.count == 2 && (lowerName.hasSuffix(".adoc") || lowerName.hasSuffix(".asciidoc")) {
+                guard lowerName != "book.adoc" else { continue }
+                let existing = buckets[slug]?[.asciidoc]
+                if existing == nil || lowerName.contains("bilingual") {
+                    buckets[slug, default: [:]][.asciidoc] = RemoteFileEntry(format: .asciidoc, path: entry.path, sha: entry.sha)
+                }
+                continue
+            }
+
+            // 6. <slug>/source/*.pdf or <slug>/dist/*.pdf (discovered on-demand; never auto-downloaded during sync)
             if parts.count == 3 && (parts[1] == "source" || parts[1] == "dist") && lowerName.hasSuffix(".pdf") {
                 if buckets[slug, default: [:]][.pdf] == nil || parts[1] == "dist" {
                     buckets[slug, default: [:]][.pdf] = RemoteFileEntry(format: .pdf, path: entry.path, sha: entry.sha)

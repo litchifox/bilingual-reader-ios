@@ -17,6 +17,7 @@ struct LibraryView: View {
         var types: [UTType] = [.json, .html, .plainText, .pdf]
         if let epub = UTType(filenameExtension: "epub") { types.append(epub) }
         if let md = UTType(filenameExtension: "md") { types.append(md) }
+        if let adoc = UTType(filenameExtension: "adoc") { types.append(adoc) }
         return types
     }()
 

@@ -336,7 +336,7 @@ final class LibraryStore {
             throw NSError(
                 domain: "LibraryStore",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "不支持的文件类型，请导入 .json / .md / .html / .epub / .pdf"]
+                userInfo: [NSLocalizedDescriptionKey: "不支持的文件类型，请导入 .json / .md / .adoc / .html / .epub / .pdf"]
             )
         }
 
@@ -445,6 +445,28 @@ final class LibraryStore {
                         book.titleZh = parts[1].trimmingCharacters(in: .whitespaces)
                     } else {
                         book.titleZh = doc.title
+                    }
+                }
+            }
+        case .asciidoc:
+            if let text = try? String(contentsOf: fileURL, encoding: .utf8) {
+                let doc = BilingualAsciiDocParser.parse(text)
+                if !doc.title.isEmpty {
+                    let parts = doc.title.components(separatedBy: " / ")
+                    if parts.count == 2 {
+                        book.titleEn = parts[0].trimmingCharacters(in: .whitespaces)
+                        book.titleZh = parts[1].trimmingCharacters(in: .whitespaces)
+                    } else {
+                        book.titleZh = doc.title
+                    }
+                }
+                if !doc.author.isEmpty {
+                    let parts = doc.author.components(separatedBy: " / ")
+                    if parts.count == 2 {
+                        book.authorEn = parts[0].trimmingCharacters(in: .whitespaces)
+                        book.authorZh = parts[1].trimmingCharacters(in: .whitespaces)
+                    } else {
+                        book.authorEn = doc.author
                     }
                 }
             }

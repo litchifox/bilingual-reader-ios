@@ -117,6 +117,20 @@ enum ReaderFontFamily: String, CaseIterable, Codable, Identifiable, Sendable {
     }
 }
 
+enum PageTurnStyle: String, CaseIterable, Codable, Identifiable, Sendable {
+    case scroll
+    case paged
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .scroll: return "上下滚动"
+        case .paged: return "左右翻页"
+        }
+    }
+}
+
 struct ReaderSettingsSnapshot: Codable, Equatable, Sendable {
     var readingMode: ReadingMode = .bilingual
     var theme: ReaderTheme = .sepia
@@ -127,10 +141,12 @@ struct ReaderSettingsSnapshot: Codable, Equatable, Sendable {
     var tapWordLookupEnabled: Bool = true
     var paragraphSpacing: Double = 20.0
     var autoResumeOnLaunch: Bool = true
+    var pageTurnStyle: PageTurnStyle = .scroll
 
     enum CodingKeys: String, CodingKey {
         case readingMode, theme, fontFamily, baseFontSize, enToZhScale
         case lineSpacingMultiplier, tapWordLookupEnabled, paragraphSpacing, autoResumeOnLaunch
+        case pageTurnStyle
     }
 
     init() {}
@@ -144,7 +160,8 @@ struct ReaderSettingsSnapshot: Codable, Equatable, Sendable {
         lineSpacingMultiplier: Double,
         tapWordLookupEnabled: Bool,
         paragraphSpacing: Double,
-        autoResumeOnLaunch: Bool
+        autoResumeOnLaunch: Bool,
+        pageTurnStyle: PageTurnStyle
     ) {
         self.readingMode = readingMode
         self.theme = theme
@@ -155,6 +172,7 @@ struct ReaderSettingsSnapshot: Codable, Equatable, Sendable {
         self.tapWordLookupEnabled = tapWordLookupEnabled
         self.paragraphSpacing = paragraphSpacing
         self.autoResumeOnLaunch = autoResumeOnLaunch
+        self.pageTurnStyle = pageTurnStyle
     }
 
     init(from decoder: Decoder) throws {
@@ -169,6 +187,7 @@ struct ReaderSettingsSnapshot: Codable, Equatable, Sendable {
         tapWordLookupEnabled = try c.decodeIfPresent(Bool.self, forKey: .tapWordLookupEnabled) ?? def.tapWordLookupEnabled
         paragraphSpacing = try c.decodeIfPresent(Double.self, forKey: .paragraphSpacing) ?? def.paragraphSpacing
         autoResumeOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoResumeOnLaunch) ?? def.autoResumeOnLaunch
+        pageTurnStyle = try c.decodeIfPresent(PageTurnStyle.self, forKey: .pageTurnStyle) ?? def.pageTurnStyle
     }
 }
 
@@ -187,6 +206,7 @@ final class ReaderSettings {
     var tapWordLookupEnabled: Bool { didSet { persist() } }
     var paragraphSpacing: Double { didSet { persist() } }
     var autoResumeOnLaunch: Bool { didSet { persist() } }
+    var pageTurnStyle: PageTurnStyle { didSet { persist() } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -206,6 +226,7 @@ final class ReaderSettings {
         self.tapWordLookupEnabled = snapshot.tapWordLookupEnabled
         self.paragraphSpacing = snapshot.paragraphSpacing
         self.autoResumeOnLaunch = snapshot.autoResumeOnLaunch
+        self.pageTurnStyle = snapshot.pageTurnStyle
     }
 
     var chineseFontSize: CGFloat {
@@ -231,6 +252,7 @@ final class ReaderSettings {
         tapWordLookupEnabled = def.tapWordLookupEnabled
         paragraphSpacing = def.paragraphSpacing
         autoResumeOnLaunch = def.autoResumeOnLaunch
+        pageTurnStyle = def.pageTurnStyle
     }
 
     private func persist() {
@@ -243,7 +265,8 @@ final class ReaderSettings {
             lineSpacingMultiplier: lineSpacingMultiplier,
             tapWordLookupEnabled: tapWordLookupEnabled,
             paragraphSpacing: paragraphSpacing,
-            autoResumeOnLaunch: autoResumeOnLaunch
+            autoResumeOnLaunch: autoResumeOnLaunch,
+            pageTurnStyle: pageTurnStyle
         )
         if let data = try? JSONEncoder().encode(snapshot) {
             defaults.set(data, forKey: Self.storageKey)

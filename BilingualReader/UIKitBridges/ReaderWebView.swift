@@ -19,6 +19,9 @@ struct ReaderWebView: UIViewRepresentable {
     let fontFamily: ReaderFontFamily
     let fontSize: Double
     let lineSpacing: Double
+    var isPaged: Bool = false
+    var pageCommandToken: Int = 0
+    var pageCommandDelta: Int = 0
     let initialScrollFraction: Double
     let pendingAnchorId: String?
     let onAnchorHandled: () -> Void
@@ -26,6 +29,8 @@ struct ReaderWebView: UIViewRepresentable {
     var onTOCDiscovered: (([HTMLTOCEntry]) -> Void)? = nil
     var onInternalFileLink: ((URL, String?) -> Void)? = nil
     var onCenterTap: (() -> Void)? = nil
+    var onPageInfo: ((Int, Int) -> Void)? = nil
+    var onPageBoundaryCrossed: ((Int) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -60,6 +65,10 @@ struct ReaderWebView: UIViewRepresentable {
 
         if coordinator.isPageReady {
             coordinator.applyStyleSettings(to: webView)
+            if coordinator.lastPageCommandToken != pageCommandToken {
+                coordinator.lastPageCommandToken = pageCommandToken
+                coordinator.turnPage(delta: pageCommandDelta, in: webView)
+            }
             if let anchor = pendingAnchorId, !anchor.isEmpty {
                 coordinator.scrollToAnchor(anchor, in: webView)
                 DispatchQueue.main.async {
@@ -92,6 +101,7 @@ struct ReaderWebView: UIViewRepresentable {
         var loadedPayload: WebReaderPayload?
         var isPageReady = false
         var didRestoreInitialScroll = false
+        var lastPageCommandToken = 0
 
         init(parent: ReaderWebView) {
             self.parent = parent
@@ -172,6 +182,16 @@ struct ReaderWebView: UIViewRepresentable {
                 DispatchQueue.main.async { [weak self] in
                     self?.parent.onCenterTap?()
                 }
+            } else if type == "pageInfo",
+                      let cur = body["current"] as? Int,
+                      let total = body["total"] as? Int {
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.onPageInfo?(cur, total)
+                }
+            } else if type == "boundary", let delta = body["delta"] as? Int {
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.onPageBoundaryCrossed?(delta)
+                }
             }
         }
 
@@ -197,6 +217,30 @@ struct ReaderWebView: UIViewRepresentable {
                 webView.evaluateJavaScript(js, completionHandler: nil)
 
             case .epubChapter:
+                let pagedCSS = parent.isPaged ? """
+                html {
+                  height: 100vh !important;
+                  overflow-y: hidden !important;
+                  overflow-x: auto !important;
+                  scroll-snap-type: x mandatory;
+                }
+                body {
+                  height: calc(100vh - 28px) !important;
+                  margin: 0 !important;
+                  padding: 14px 20px !important;
+                  box-sizing: border-box !important;
+                  column-width: calc(100vw - 40px) !important;
+                  column-gap: 40px !important;
+                  column-fill: auto !important;
+                }
+                """ : """
+                html, body {
+                  height: auto !important;
+                  overflow-x: hidden !important;
+                  overflow-y: auto !important;
+                  column-width: auto !important;
+                }
+                """
                 let css = """
                 html, body {
                   background-color: \(palette.cssHexBackground) !important;
@@ -207,6 +251,7 @@ struct ReaderWebView: UIViewRepresentable {
                   padding: 12px 6px 48px 6px !important;
                   -webkit-text-size-adjust: 100%;
                 }
+                \(pagedCSS)
                 blockquote {
                   color: \(palette.cssHexEnglish) !important;
                   border-left-color: \(palette.cssHexAccent) !important;
@@ -221,8 +266,10 @@ struct ReaderWebView: UIViewRepresentable {
                 let escapedCSS = css
                     .replacingOccurrences(of: "\\", with: "\\\\")
                     .replacingOccurrences(of: "`", with: "\\`")
+                let pagedFlag = parent.isPaged ? "true" : "false"
                 let js = """
                 (function() {
+                  window.__isPagedMode = \(pagedFlag);
                   var style = document.getElementById('__bilingual_reader_theme');
                   if (!style) {
                     style = document.createElement('style');
@@ -230,10 +277,18 @@ struct ReaderWebView: UIViewRepresentable {
                     document.head.appendChild(style);
                   }
                   style.textContent = `\(escapedCSS)`;
+                  if (typeof window.__reportPageInfo === 'function') { setTimeout(window.__reportPageInfo, 80); }
                 })();
                 """
                 webView.evaluateJavaScript(js, completionHandler: nil)
+                webView.scrollView.isPagingEnabled = parent.isPaged
+                webView.scrollView.showsHorizontalScrollIndicator = false
             }
+        }
+
+        func turnPage(delta: Int, in webView: WKWebView) {
+            let js = "if (typeof window.__turnPage === 'function') { window.__turnPage(\(delta)); }"
+            webView.evaluateJavaScript(js, completionHandler: nil)
         }
 
         func scrollToAnchor(_ anchor: String, in webView: WKWebView) {
@@ -272,23 +327,56 @@ struct ReaderWebView: UIViewRepresentable {
                 st.textContent = '\(hideToolbarCSS)';
                 document.head.appendChild(st);
               }
+              window.__reportPageInfo = function() {
+                if (!window.__isPagedMode) return;
+                var w = Math.max(1, window.innerWidth);
+                var total = Math.max(1, Math.round(document.documentElement.scrollWidth / w));
+                var cur = Math.min(total - 1, Math.max(0, Math.round(window.scrollX / w)));
+                if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge) {
+                  window.webkit.messageHandlers.readerBridge.postMessage({ type: 'pageInfo', current: cur, total: total });
+                  window.webkit.messageHandlers.readerBridge.postMessage({ type: 'scroll', fraction: total > 1 ? cur / (total - 1) : 1 });
+                }
+              };
+              window.__turnPage = function(delta) {
+                if (!window.__isPagedMode) return;
+                var w = Math.max(1, window.innerWidth);
+                var total = Math.max(1, Math.round(document.documentElement.scrollWidth / w));
+                var cur = Math.round(window.scrollX / w);
+                var next = cur + delta;
+                if (next < 0) {
+                  window.webkit.messageHandlers.readerBridge.postMessage({ type: 'boundary', delta: -1 });
+                } else if (next >= total) {
+                  window.webkit.messageHandlers.readerBridge.postMessage({ type: 'boundary', delta: 1 });
+                } else {
+                  window.scrollTo({ left: next * w, behavior: 'smooth' });
+                  setTimeout(window.__reportPageInfo, 180);
+                }
+              };
               var timer = null;
               window.addEventListener('scroll', function() {
                 if (timer) clearTimeout(timer);
                 timer = setTimeout(function() {
+                  if (window.__isPagedMode) {
+                    window.__reportPageInfo();
+                    return;
+                  }
                   var maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
                   var frac = Math.max(0, Math.min(1, window.scrollY / maxScroll));
                   if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge) {
                     window.webkit.messageHandlers.readerBridge.postMessage({ type: 'scroll', fraction: frac });
                   }
-                }, 250);
+                }, 220);
               }, { passive: true });
               document.addEventListener('click', function(e) {
                 var sel = window.getSelection();
                 if (sel && sel.toString().trim().length > 0) return;
                 if (e.target && e.target.closest && e.target.closest('a, button, summary, details')) return;
                 var w = window.innerWidth || 1;
-                if (e.clientX > w * 0.22 && e.clientX < w * 0.78) {
+                if (window.__isPagedMode && e.clientX <= w * 0.22) {
+                  window.__turnPage(-1);
+                } else if (window.__isPagedMode && e.clientX >= w * 0.78) {
+                  window.__turnPage(1);
+                } else if (e.clientX > w * 0.22 && e.clientX < w * 0.78) {
                   if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge) {
                     window.webkit.messageHandlers.readerBridge.postMessage({ type: 'centerTap' });
                   }

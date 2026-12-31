@@ -110,6 +110,8 @@ final class BilingualReaderTests: XCTestCase {
             .init(path: "the-conquest-of-happiness/README.md", type: "blob", sha: "100"),
             .init(path: "the-conquest-of-happiness/TRANSLATION_BIBLE.md", type: "blob", sha: "101"),
             .init(path: "the-conquest-of-happiness/The-Conquest-of-Happiness-Bilingual.md", type: "blob", sha: "102"),
+            .init(path: "the-conquest-of-happiness/The-Conquest-of-Happiness-Bilingual.adoc", type: "blob", sha: "107"),
+            .init(path: "the-conquest-of-happiness/book.adoc", type: "blob", sha: "108"),
             .init(path: "the-conquest-of-happiness/dist/book.json", type: "blob", sha: "103"),
             .init(path: "the-conquest-of-happiness/dist/The-Conquest-of-Happiness-Bilingual.html", type: "blob", sha: "104"),
             .init(path: "the-conquest-of-happiness/dist/The-Conquest-of-Happiness-Bilingual.epub", type: "blob", sha: "105"),
@@ -125,9 +127,10 @@ final class BilingualReaderTests: XCTestCase {
         XCTAssertEqual(discovered[0].files[.markdown]?.path, "meditations/Meditations-Bilingual.md")
 
         XCTAssertEqual(discovered[1].slug, "the-conquest-of-happiness")
-        XCTAssertEqual(discovered[1].files.count, 5)
+        XCTAssertEqual(discovered[1].files.count, 6)
         XCTAssertEqual(discovered[1].files[.epub]?.sha, "105")
         XCTAssertEqual(discovered[1].files[.pdf]?.sha, "106")
+        XCTAssertEqual(discovered[1].files[.asciidoc]?.sha, "107")
     }
 
     @MainActor
@@ -233,5 +236,98 @@ final class BilingualReaderTests: XCTestCase {
         let fastRate = SpeechTextCleaner.avSpeechRate(forSpeedMultiplier: 1.5)
         XCTAssertLessThan(slowRate, normalRate)
         XCTAssertLessThan(normalRate, fastRate)
+    }
+
+    func testFullTextSearchOnBundledJSON() throws {
+        let url = sampleDirectory.appendingPathComponent("book.json")
+        let data = try Data(contentsOf: url)
+        let book = try JSONDecoder().decode(StructuredBook.self, from: data)
+
+        let enHits = BookSearchEngine.search(in: book, query: "Byron")
+        XCTAssertGreaterThan(enHits.count, 0)
+        XCTAssertTrue(enHits.contains { $0.language == "en" })
+
+        let zhHits = BookSearchEngine.search(in: book, query: "拜伦")
+        XCTAssertGreaterThan(zhHits.count, 0)
+        XCTAssertTrue(zhHits.contains { $0.language == "zh" })
+    }
+
+    func testJSONPaginationPreservesAllBlocks() throws {
+        let url = sampleDirectory.appendingPathComponent("book.json")
+        let data = try Data(contentsOf: url)
+        let book = try JSONDecoder().decode(StructuredBook.self, from: data)
+        let ch1 = book.sortedChapters[1]
+
+        let spec = JSONPaginationEngine.LayoutSpec(
+            viewportWidth: 393,
+            viewportHeight: 680,
+            readingMode: .bilingual,
+            fontFamily: .literaryMixed,
+            englishFontSize: 16.8,
+            chineseFontSize: 17.5,
+            lineSpacingMultiplier: 1.68,
+            paragraphSpacing: 20,
+            isFirstChapter: false
+        )
+
+        let pages = JSONPaginationEngine.paginate(chapter: ch1, spec: spec)
+        XCTAssertGreaterThan(pages.count, 1)
+
+        let flattenedIds = pages.flatMap { $0.blocks.map(\.id) }
+        XCTAssertEqual(flattenedIds, ch1.blocks.map(\.id))
+
+        if let lastId = ch1.blocks.last?.id {
+            let lastPageIdx = JSONPaginationEngine.pageIndex(in: pages, containing: lastId)
+            XCTAssertEqual(lastPageIdx, pages.count - 1)
+        }
+    }
+
+    func testBilingualAsciiDocParser() {
+        let sample = """
+        = The Conquest of Happiness / 幸福之路
+        Bertrand Russell / 伯特兰·罗素
+        :doctype: book
+        :lang: zh-CN
+
+        [preface]
+        == Epigraph / 卷首题词
+
+        [verse, Walt Whitman]
+        ____
+        __I think I could turn and live with animals,__
+        __I stand and look at them long and long.__
+        ____
+
+        我想我可以转过身去， +
+        久久不愿离去。
+
+        == Chapter II: Byronic Unhappiness / 第二章：拜伦式的不幸
+
+        ____
+        What did Solomonfootnote:ch02-1[__Ecclesiastes__ was not written by Solomon.] know about __ennui__?
+        ____
+
+        所罗门footnote:ch02-1[]对倦怠知道什么？
+        """
+
+        let doc = BilingualAsciiDocParser.parse(sample)
+        XCTAssertEqual(doc.title, "The Conquest of Happiness / 幸福之路")
+        XCTAssertEqual(doc.author, "Bertrand Russell / 伯特兰·罗素")
+        XCTAssertGreaterThanOrEqual(doc.headings.count, 3)
+        XCTAssertEqual(doc.footnotes["ch02-1"], "*Ecclesiastes* was not written by Solomon.")
+
+        let hasVerse = doc.nodes.contains {
+            if case .verse(_, let attr) = $0.kind { return attr == "Walt Whitman" }
+            return false
+        }
+        XCTAssertTrue(hasVerse)
+
+        let hasNormalizedQuote = doc.nodes.contains {
+            if case .quote(let text) = $0.kind {
+                return text.contains("[^ch02-1]") && text.contains("*ennui*")
+            }
+            return false
+        }
+        XCTAssertTrue(hasNormalizedQuote)
     }
 }

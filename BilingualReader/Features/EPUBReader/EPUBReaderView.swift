@@ -9,6 +9,10 @@ struct EPUBReaderView: View {
     @State private var showAnnotations = false
     @State private var showSettings = false
     @State private var chromeVisible = true
+    @State private var epubPageCurrent: Int = 0
+    @State private var epubPageTotal: Int = 1
+    @State private var pageCommandToken: Int = 0
+    @State private var pageCommandDelta: Int = 0
 
     init(
         bookId: String,
@@ -59,6 +63,9 @@ struct EPUBReaderView: View {
                     fontFamily: settings.fontFamily,
                     fontSize: settings.baseFontSize,
                     lineSpacing: settings.lineSpacingMultiplier,
+                    isPaged: settings.pageTurnStyle == .paged,
+                    pageCommandToken: pageCommandToken,
+                    pageCommandDelta: pageCommandDelta,
                     initialScrollFraction: viewModel.initialScrollFraction,
                     pendingAnchorId: nil,
                     onAnchorHandled: {},
@@ -71,6 +78,17 @@ struct EPUBReaderView: View {
                     onCenterTap: {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             chromeVisible.toggle()
+                        }
+                    },
+                    onPageInfo: { cur, total in
+                        epubPageCurrent = cur
+                        epubPageTotal = max(1, total)
+                    },
+                    onPageBoundaryCrossed: { delta in
+                        if delta < 0 {
+                            viewModel.goToPrevious()
+                        } else if delta > 0 {
+                            viewModel.goToNext()
                         }
                     }
                 )
@@ -111,6 +129,14 @@ struct EPUBReaderView: View {
                         Label("书签与笔记", systemImage: "bookmark")
                     }
                     Button {
+                        settings.pageTurnStyle = settings.pageTurnStyle == .scroll ? .paged : .scroll
+                    } label: {
+                        Label(
+                            settings.pageTurnStyle == .scroll ? "切换为左右翻页（Kindle）" : "切换为上下滚动",
+                            systemImage: settings.pageTurnStyle == .scroll ? "book.pages" : "scroll"
+                        )
+                    }
+                    Button {
                         showSettings = true
                     } label: {
                         Label("排版与阅读设置", systemImage: "textformat.size")
@@ -122,14 +148,30 @@ struct EPUBReaderView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if chromeVisible, let pkg = viewModel.package {
+                let isPaged = settings.pageTurnStyle == .paged
+                let pagePrefix = isPaged ? "第 \(epubPageCurrent + 1)/\(epubPageTotal) 页 · " : ""
                 UnifiedReaderBottomBar(
                     title: viewModel.currentTOCTitle,
-                    subtitle: "EPUB 3 · \(viewModel.currentSpineIndex + 1)/\(pkg.spine.count) · \(Int(round(viewModel.overallFraction * 100)))%",
+                    subtitle: "EPUB 3 · \(pagePrefix)\(viewModel.currentSpineIndex + 1)/\(pkg.spine.count) · \(Int(round(viewModel.overallFraction * 100)))%",
                     palette: palette,
-                    hasPrevious: viewModel.hasPrevious,
-                    hasNext: viewModel.hasNext,
-                    onPrevious: { viewModel.goToPrevious() },
-                    onNext: { viewModel.goToNext() },
+                    hasPrevious: isPaged ? (epubPageCurrent > 0 || viewModel.hasPrevious) : viewModel.hasPrevious,
+                    hasNext: isPaged ? (epubPageCurrent + 1 < epubPageTotal || viewModel.hasNext) : viewModel.hasNext,
+                    onPrevious: {
+                        if isPaged {
+                            pageCommandDelta = -1
+                            pageCommandToken += 1
+                        } else {
+                            viewModel.goToPrevious()
+                        }
+                    },
+                    onNext: {
+                        if isPaged {
+                            pageCommandDelta = 1
+                            pageCommandToken += 1
+                        } else {
+                            viewModel.goToNext()
+                        }
+                    },
                     onTitleTap: { showTOC = true }
                 )
             }

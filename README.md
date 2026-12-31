@@ -6,16 +6,17 @@
 
 1. **结构化 JSON 原生阅读器（默认主模式）**
    - 完整解析 `book.json`（`{id, type, en, zh, footnotes, attribution}` 与 `parts`/`chapters`/`footnotes`）。
-   - 一键切换 **双语 / 纯英 / 纯中**，切换时自动锚定当前段落位置。
+   - 一键切换 **双语 / 纯英 / 纯中** 与 **上下滚动 / Kindle 式左右翻页**，切换时自动锚定当前段落位置。
+   - **全书检索**：毫秒级中英文全文搜索，支持命中片段高亮与一键跳转对应章节段落。
    - **点词查词**：桥接 UIKit `UITextView` + Apple `NaturalLanguage` 分词，点击英文或中文词条直接呼出系统词典 `UIReferenceLibraryViewController`。
    - **排版定制**：字体组合（英衬中黑 / 经典衬线 / 现代黑体 / 护眼圆体）、基础字号（13–26pt）、**中英字号比例**（0.80x–1.20x）、行距、白/纸/暗三套主题。
    - 分编目录跳转、原书双语脚注弹窗与阅读进度持久化。
 2. **预编译 HTML、EPUB 3 & 原生 PDF 阅读器**
    - **预编译 HTML**：通过 `WKWebView` 渲染并隐藏网页重复工具栏，由原生工具栏双向联动调用 `setReadingMode` / `setTheme` / `setFontSize`，同步目录锚点与阅读进度。
-   - **EPUB 3**：内置基于系统 `Compression` 框架的纯 Swift ZIP 解压器与 `XMLParser`（支持 `container.xml`、`content.opf`、`nav.xhtml` 与 `toc.ncx`），支持导入与阅读任意本地 `.epub`。
+   - **EPUB 3**：内置基于系统 `Compression` 框架的纯 Swift ZIP 解压器与 `XMLParser`（支持 `container.xml`、`content.opf`、`nav.xhtml` 与 `toc.ncx`），支持上下滚动与 **CSS Multi-Column 左右翻页**，支持导入与阅读任意本地 `.epub`。
    - **PDF 阅读器**：基于系统 `PDFKit`，支持连续滚动 / 左右单页翻页切换、PDF 大纲目录、全文搜索、页码进度持久化、书签与暖纸/深暗护眼滤镜，并支持按需下载 GitHub 仓库中的 `source/*.pdf` 底本。
-3. **双语 Markdown 查看器**
-   - 支持直接导入与渲染 `.md` 文件，一键切换 **阅读视图 / 源码视图**（源码视图支持行号、关键词搜索与复制）。
+3. **双语 Markdown & AsciiDoc 查看器**
+   - 支持直接导入与渲染 `.md` / `.adoc` 文件（并自动发现 GitHub 仓库中的 `*-Bilingual.md` 与 `*-Bilingual.adoc`），一键切换 **阅读视图 / 源码视图**（源码视图支持行号、关键词搜索与复制），阅读视图支持双语过滤、点词查词、脚注弹窗与语音朗读。
 4. **双语语音朗读（TTS）**
    - 基于系统 `AVSpeechSynthesizer` + `AVAudioSession`（支持后台播放与锁屏/AirPods 控制），零第三方依赖。
    - 支持 **英中交替 / 仅英文 / 仅中文** 三种朗读模式、0.70x–1.50x 语速调节、系统增强/高音质中英文音色选择与睡眠定时（15/30/60 分钟或本章后停止）。

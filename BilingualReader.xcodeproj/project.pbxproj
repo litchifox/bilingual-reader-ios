@@ -9,11 +9,14 @@
 /* Begin PBXBuildFile section */
 		530A8673E966023CD3820CF1 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95F1235D2948F2C91B4916C3 /* AppTheme.swift */; };
 		F96851360C32EA9207F38B3C /* BilingualReaderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13B693089E9D9FCD83885CA2 /* BilingualReaderApp.swift */; };
+		CD6015590DD6871B5BC441AD /* AsciiDocReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE46C1D8956FC50578F143A4 /* AsciiDocReaderView.swift */; };
 		20AAB2C407544185EF19E937 /* EPUBReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15C2ECB43BFB51FCBFE19EC2 /* EPUBReaderView.swift */; };
 		B6C6738DFB9D1413B27F2FC4 /* EPUBReaderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BF14C72F2F660799BEF1282 /* EPUBReaderViewModel.swift */; };
 		4C102E383F0A09D2F8529696 /* HTMLReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7608A50D468BBB21CBBEB3 /* HTMLReaderView.swift */; };
 		498513A1112E40B7D3AE191F /* BlockRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFE4F5A1A7EDF227B315777C /* BlockRowView.swift */; };
+		65FCDB3883C1A66F53626A32 /* BookSearchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEF3D3399DCE54E8EAB0F3F8 /* BookSearchSheet.swift */; };
 		9846C2907B091A20619B1CF5 /* FootnoteSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 928B43B1A87A58F377F0E92A /* FootnoteSheetView.swift */; };
+		C79A917C7B997A3CD3248751 /* JSONPaginationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61BCDC13F9BB6C3125AF38D1 /* JSONPaginationEngine.swift */; };
 		DA9AF71C4A2465D7BB78D664 /* JSONReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F34FD4486A8603C909C94E85 /* JSONReaderView.swift */; };
 		422CF02F4490A1A2BADBFB98 /* JSONReaderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5219FB80D5459F8A9AA55542 /* JSONReaderViewModel.swift */; };
 		390627FA1F1B9CDF919610E1 /* ReaderSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 956C85973A13CD260CBE3584 /* ReaderSettingsSheet.swift */; };
@@ -29,6 +32,7 @@
 		F7A5CC79A14BC45D85FF1E6B /* ReaderSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67704351BBC9ED963F1F649A /* ReaderSettings.swift */; };
 		D0F0798F93A5B7400A2FC775 /* ReadingProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D8FF02F58770560ECADB312 /* ReadingProgress.swift */; };
 		F8E3AF1D26939BBC200F2CAD /* AnnotationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6C049D4D22EE9CB51DC95D /* AnnotationStore.swift */; };
+		F818B4D5098742523246D357 /* BilingualAsciiDocParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD1AA225AB5C91534915C48D /* BilingualAsciiDocParser.swift */; };
 		589EB0C6DBDFA3BCA117865B /* BilingualMarkdownParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658D1219232BBE7FE74E029B /* BilingualMarkdownParser.swift */; };
 		8066253ED5DC23F366FFD770 /* EPUBParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 419D429523FDC5D7C11F36DB /* EPUBParser.swift */; };
 		85B142D2C4AAC298B84E38D1 /* GitHubLibraryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB0D9F6B4CA25A00482B02E9 /* GitHubLibraryService.swift */; };
@@ -58,11 +62,14 @@
 /* Begin PBXFileReference section */
 		95F1235D2948F2C91B4916C3 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppTheme.swift"; path = "BilingualReader/App/AppTheme.swift"; sourceTree = SOURCE_ROOT; };
 		13B693089E9D9FCD83885CA2 /* BilingualReaderApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BilingualReaderApp.swift"; path = "BilingualReader/App/BilingualReaderApp.swift"; sourceTree = SOURCE_ROOT; };
+		BE46C1D8956FC50578F143A4 /* AsciiDocReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AsciiDocReaderView.swift"; path = "BilingualReader/Features/AsciiDocReader/AsciiDocReaderView.swift"; sourceTree = SOURCE_ROOT; };
 		15C2ECB43BFB51FCBFE19EC2 /* EPUBReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EPUBReaderView.swift"; path = "BilingualReader/Features/EPUBReader/EPUBReaderView.swift"; sourceTree = SOURCE_ROOT; };
 		7BF14C72F2F660799BEF1282 /* EPUBReaderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EPUBReaderViewModel.swift"; path = "BilingualReader/Features/EPUBReader/EPUBReaderViewModel.swift"; sourceTree = SOURCE_ROOT; };
 		BA7608A50D468BBB21CBBEB3 /* HTMLReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HTMLReaderView.swift"; path = "BilingualReader/Features/HTMLReader/HTMLReaderView.swift"; sourceTree = SOURCE_ROOT; };
 		CFE4F5A1A7EDF227B315777C /* BlockRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BlockRowView.swift"; path = "BilingualReader/Features/JSONReader/BlockRowView.swift"; sourceTree = SOURCE_ROOT; };
+		EEF3D3399DCE54E8EAB0F3F8 /* BookSearchSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BookSearchSheet.swift"; path = "BilingualReader/Features/JSONReader/BookSearchSheet.swift"; sourceTree = SOURCE_ROOT; };
 		928B43B1A87A58F377F0E92A /* FootnoteSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FootnoteSheetView.swift"; path = "BilingualReader/Features/JSONReader/FootnoteSheetView.swift"; sourceTree = SOURCE_ROOT; };
+		61BCDC13F9BB6C3125AF38D1 /* JSONPaginationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "JSONPaginationEngine.swift"; path = "BilingualReader/Features/JSONReader/JSONPaginationEngine.swift"; sourceTree = SOURCE_ROOT; };
 		F34FD4486A8603C909C94E85 /* JSONReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "JSONReaderView.swift"; path = "BilingualReader/Features/JSONReader/JSONReaderView.swift"; sourceTree = SOURCE_ROOT; };
 		5219FB80D5459F8A9AA55542 /* JSONReaderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "JSONReaderViewModel.swift"; path = "BilingualReader/Features/JSONReader/JSONReaderViewModel.swift"; sourceTree = SOURCE_ROOT; };
 		956C85973A13CD260CBE3584 /* ReaderSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReaderSettingsSheet.swift"; path = "BilingualReader/Features/JSONReader/ReaderSettingsSheet.swift"; sourceTree = SOURCE_ROOT; };
@@ -78,6 +85,7 @@
 		67704351BBC9ED963F1F649A /* ReaderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReaderSettings.swift"; path = "BilingualReader/Models/ReaderSettings.swift"; sourceTree = SOURCE_ROOT; };
 		1D8FF02F58770560ECADB312 /* ReadingProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReadingProgress.swift"; path = "BilingualReader/Models/ReadingProgress.swift"; sourceTree = SOURCE_ROOT; };
 		2E6C049D4D22EE9CB51DC95D /* AnnotationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AnnotationStore.swift"; path = "BilingualReader/Services/AnnotationStore.swift"; sourceTree = SOURCE_ROOT; };
+		BD1AA225AB5C91534915C48D /* BilingualAsciiDocParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BilingualAsciiDocParser.swift"; path = "BilingualReader/Services/BilingualAsciiDocParser.swift"; sourceTree = SOURCE_ROOT; };
 		658D1219232BBE7FE74E029B /* BilingualMarkdownParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BilingualMarkdownParser.swift"; path = "BilingualReader/Services/BilingualMarkdownParser.swift"; sourceTree = SOURCE_ROOT; };
 		419D429523FDC5D7C11F36DB /* EPUBParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EPUBParser.swift"; path = "BilingualReader/Services/EPUBParser.swift"; sourceTree = SOURCE_ROOT; };
 		DB0D9F6B4CA25A00482B02E9 /* GitHubLibraryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GitHubLibraryService.swift"; path = "BilingualReader/Services/GitHubLibraryService.swift"; sourceTree = SOURCE_ROOT; };
@@ -138,11 +146,14 @@
 			children = (
 				95F1235D2948F2C91B4916C3 /* AppTheme.swift */,
 				13B693089E9D9FCD83885CA2 /* BilingualReaderApp.swift */,
+				BE46C1D8956FC50578F143A4 /* AsciiDocReaderView.swift */,
 				15C2ECB43BFB51FCBFE19EC2 /* EPUBReaderView.swift */,
 				7BF14C72F2F660799BEF1282 /* EPUBReaderViewModel.swift */,
 				BA7608A50D468BBB21CBBEB3 /* HTMLReaderView.swift */,
 				CFE4F5A1A7EDF227B315777C /* BlockRowView.swift */,
+				EEF3D3399DCE54E8EAB0F3F8 /* BookSearchSheet.swift */,
 				928B43B1A87A58F377F0E92A /* FootnoteSheetView.swift */,
+				61BCDC13F9BB6C3125AF38D1 /* JSONPaginationEngine.swift */,
 				F34FD4486A8603C909C94E85 /* JSONReaderView.swift */,
 				5219FB80D5459F8A9AA55542 /* JSONReaderViewModel.swift */,
 				956C85973A13CD260CBE3584 /* ReaderSettingsSheet.swift */,
@@ -158,6 +169,7 @@
 				67704351BBC9ED963F1F649A /* ReaderSettings.swift */,
 				1D8FF02F58770560ECADB312 /* ReadingProgress.swift */,
 				2E6C049D4D22EE9CB51DC95D /* AnnotationStore.swift */,
+				BD1AA225AB5C91534915C48D /* BilingualAsciiDocParser.swift */,
 				658D1219232BBE7FE74E029B /* BilingualMarkdownParser.swift */,
 				419D429523FDC5D7C11F36DB /* EPUBParser.swift */,
 				DB0D9F6B4CA25A00482B02E9 /* GitHubLibraryService.swift */,
@@ -287,11 +299,14 @@
 			files = (
 				530A8673E966023CD3820CF1 /* AppTheme.swift in Sources */,
 				F96851360C32EA9207F38B3C /* BilingualReaderApp.swift in Sources */,
+				CD6015590DD6871B5BC441AD /* AsciiDocReaderView.swift in Sources */,
 				20AAB2C407544185EF19E937 /* EPUBReaderView.swift in Sources */,
 				B6C6738DFB9D1413B27F2FC4 /* EPUBReaderViewModel.swift in Sources */,
 				4C102E383F0A09D2F8529696 /* HTMLReaderView.swift in Sources */,
 				498513A1112E40B7D3AE191F /* BlockRowView.swift in Sources */,
+				65FCDB3883C1A66F53626A32 /* BookSearchSheet.swift in Sources */,
 				9846C2907B091A20619B1CF5 /* FootnoteSheetView.swift in Sources */,
+				C79A917C7B997A3CD3248751 /* JSONPaginationEngine.swift in Sources */,
 				DA9AF71C4A2465D7BB78D664 /* JSONReaderView.swift in Sources */,
 				422CF02F4490A1A2BADBFB98 /* JSONReaderViewModel.swift in Sources */,
 				390627FA1F1B9CDF919610E1 /* ReaderSettingsSheet.swift in Sources */,
@@ -307,6 +322,7 @@
 				F7A5CC79A14BC45D85FF1E6B /* ReaderSettings.swift in Sources */,
 				D0F0798F93A5B7400A2FC775 /* ReadingProgress.swift in Sources */,
 				F8E3AF1D26939BBC200F2CAD /* AnnotationStore.swift in Sources */,
+				F818B4D5098742523246D357 /* BilingualAsciiDocParser.swift in Sources */,
 				589EB0C6DBDFA3BCA117865B /* BilingualMarkdownParser.swift in Sources */,
 				8066253ED5DC23F366FFD770 /* EPUBParser.swift in Sources */,
 				85B142D2C4AAC298B84E38D1 /* GitHubLibraryService.swift in Sources */,

@@ -15,7 +15,12 @@ struct JSONReaderView: View {
     @Bindable var speechManager: SpeechPlaybackManager
 
     @State private var scrolledBlockId: String?
+    @State private var currentPageIndex: Int = 0
+    @State private var pagedChapters: [JSONChapterPage] = []
+    @State private var lastViewportSize: CGSize = .zero
+
     @State private var showTOC = false
+    @State private var showSearch = false
     @State private var showSettings = false
     @State private var showAnnotations = false
     @State private var activeFootnote: BookFootnote?
@@ -65,7 +70,23 @@ struct JSONReaderView: View {
                     description: Text(error)
                 )
             } else if let book = viewModel.book, let chapter = viewModel.currentChapter {
-                readerContent(book: book, chapter: chapter)
+                Group {
+                    if settings.pageTurnStyle == .paged {
+                        pagedReaderContent(book: book, chapter: chapter)
+                    } else {
+                        scrollReaderContent(book: book, chapter: chapter)
+                    }
+                }
+                .safeAreaInset(edge: .bottom) {
+                    VStack(spacing: 0) {
+                        if speechManager.isActive {
+                            SpeechPlayerBar(speechManager: speechManager, palette: palette)
+                        }
+                        if chromeVisible {
+                            bottomUnifiedBar(book: book, chapter: chapter)
+                        }
+                    }
+                }
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -100,6 +121,11 @@ struct JSONReaderView: View {
 
                 Menu {
                     Button {
+                        showSearch = true
+                    } label: {
+                        Label("全书搜索", systemImage: "magnifyingglass")
+                    }
+                    Button {
                         showTOC = true
                     } label: {
                         Label("章节目录", systemImage: "list.bullet")
@@ -109,6 +135,15 @@ struct JSONReaderView: View {
                     } label: {
                         Label("书签、划线与笔记", systemImage: "highlighter")
                     }
+                    Button {
+                        settings.pageTurnStyle = settings.pageTurnStyle == .scroll ? .paged : .scroll
+                    } label: {
+                        Label(
+                            settings.pageTurnStyle == .scroll ? "切换为左右翻页（Kindle）" : "切换为上下滚动",
+                            systemImage: settings.pageTurnStyle == .scroll ? "book.pages" : "scroll"
+                        )
+                    }
+                    Divider()
                     Button {
                         showSettings = true
                     } label: {
@@ -139,6 +174,13 @@ struct JSONReaderView: View {
                     readingMode: settings.readingMode
                 ) { idx in
                     viewModel.selectChapter(at: idx)
+                }
+            }
+        }
+        .sheet(isPresented: $showSearch) {
+            if let book = viewModel.book {
+                BookSearchSheet(book: book) { hit in
+                    viewModel.selectChapter(at: hit.chapterIndex, scrollTo: hit.blockId)
                 }
             }
         }
@@ -193,8 +235,10 @@ struct JSONReaderView: View {
         }
     }
 
+    // MARK: - Scroll Mode
+
     @ViewBuilder
-    private func readerContent(book: StructuredBook, chapter: BookChapter) -> some View {
+    private func scrollReaderContent(book: StructuredBook, chapter: BookChapter) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -206,53 +250,8 @@ struct JSONReaderView: View {
                         .id("chapter-top-\(chapter.id)")
 
                     ForEach(chapter.blocks) { block in
-                        BlockRowView(
-                            block: block,
-                            settings: settings,
-                            activeSpeechLanguage: speechManager.isActive && speechManager.currentBlockId == block.id
-                                ? speechManager.currentLanguage
-                                : nil,
-                            enHighlights: annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "en"),
-                            zhHighlights: annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "zh"),
-                            onWordTap: { word in
-                                lookupTerm = DictionaryTerm(term: word)
-                            },
-                            onFootnoteTap: { fnId in
-                                if let fn = viewModel.footnote(for: fnId) {
-                                    activeFootnote = fn
-                                }
-                            },
-                            onBackgroundTap: {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    chromeVisible.toggle()
-                                }
-                            },
-                            onSpeakFromHere: {
-                                startSpeech(fromBlockId: block.id)
-                            },
-                            onCreateHighlight: { lang, range, quote, color in
-                                saveHighlight(
-                                    blockId: block.id,
-                                    language: lang,
-                                    range: range,
-                                    quote: quote,
-                                    color: color,
-                                    note: ""
-                                )
-                            },
-                            onCreateNote: { lang, range, quote in
-                                pendingNoteDraft = PendingNoteDraft(
-                                    blockId: block.id,
-                                    language: lang,
-                                    range: range,
-                                    quote: quote
-                                )
-                            },
-                            onTapHighlight: { hl in
-                                editingHighlight = hl
-                            }
-                        )
-                        .id(block.id)
+                        blockRow(block: block)
+                            .id(block.id)
                     }
 
                     chapterFooterNav(chapter: chapter)
@@ -298,7 +297,8 @@ struct JSONReaderView: View {
                 }
             }
             .onAppear {
-                if let targetId = viewModel.pendingScrollBlockId {
+                let targetId = viewModel.pendingScrollBlockId ?? viewModel.currentBlockId
+                if let targetId {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                         proxy.scrollTo(targetId, anchor: .top)
                         scrolledBlockId = targetId
@@ -307,25 +307,214 @@ struct JSONReaderView: View {
                 }
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 0) {
-                if speechManager.isActive {
-                    SpeechPlayerBar(speechManager: speechManager, palette: palette)
+    }
+
+    // MARK: - Kindle-Style Paged Mode
+
+    @ViewBuilder
+    private func pagedReaderContent(book: StructuredBook, chapter: BookChapter) -> some View {
+        GeometryReader { geo in
+            ZStack {
+                TabView(selection: $currentPageIndex) {
+                    ForEach(pagedChapters) { page in
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                if page.includesHeader {
+                                    if viewModel.currentChapterIndex == 0 {
+                                        bookHeroHeader(book: book)
+                                    }
+                                    chapterHeader(book: book, chapter: chapter)
+                                }
+
+                                ForEach(page.blocks) { block in
+                                    blockRow(block: block)
+                                }
+
+                                if page.index == pagedChapters.count - 1 {
+                                    chapterFooterNav(chapter: chapter)
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.top, 12)
+                            .padding(.bottom, 24)
+                            .frame(minHeight: geo.size.height - 8, alignment: .topLeading)
+                        }
+                        .tag(page.index)
+                    }
                 }
-                if chromeVisible {
-                    UnifiedReaderBottomBar(
-                        title: settings.readingMode == .en ? chapter.title.en : chapter.title.zh,
-                        subtitle: "\(viewModel.currentChapterIndex + 1)/\(book.chapters.count) 章 · \(Int(round(viewModel.overallProgressFraction * 100)))%\(settings.tapWordLookupEnabled ? " · 点词查词" : "")",
-                        palette: palette,
-                        hasPrevious: viewModel.hasPreviousChapter,
-                        hasNext: viewModel.hasNextChapter,
-                        onPrevious: { viewModel.goToPreviousChapter() },
-                        onNext: { viewModel.goToNextChapter() },
-                        onTitleTap: { showTOC = true }
-                    )
+                .tabViewStyle(.page(indexDisplayMode: .never))
+
+                // Subtle left / right edge tap hotzones for one-handed Kindle page turns
+                HStack(spacing: 0) {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .frame(width: 24)
+                        .onTapGesture { turnToPreviousPage() }
+                    Spacer()
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .frame(width: 24)
+                        .onTapGesture { turnToNextPage() }
+                }
+            }
+            .onAppear {
+                repaginate(chapter: chapter, size: geo.size, anchorBlockId: viewModel.pendingScrollBlockId ?? viewModel.currentBlockId)
+                viewModel.pendingScrollBlockId = nil
+            }
+            .onChange(of: geo.size) { _, newSize in
+                guard abs(newSize.width - lastViewportSize.width) > 4 || abs(newSize.height - lastViewportSize.height) > 20 else { return }
+                repaginate(chapter: chapter, size: newSize, anchorBlockId: viewModel.currentBlockId)
+            }
+            .onChange(of: chapter.id) { _, _ in
+                repaginate(chapter: chapter, size: geo.size, anchorBlockId: viewModel.pendingScrollBlockId ?? viewModel.currentBlockId)
+                viewModel.pendingScrollBlockId = nil
+                if speechManager.isActive {
+                    startSpeech(fromBlockId: nil)
+                }
+            }
+            .onChange(of: paginationSignature) { _, _ in
+                repaginate(chapter: chapter, size: geo.size, anchorBlockId: viewModel.currentBlockId)
+            }
+            .onChange(of: currentPageIndex) { _, newPage in
+                guard newPage >= 0 && newPage < pagedChapters.count,
+                      let firstId = pagedChapters[newPage].firstBlockId else { return }
+                viewModel.recordVisibleBlock(firstId)
+            }
+            .onChange(of: viewModel.pendingScrollBlockId) { _, targetId in
+                guard let targetId else { return }
+                let idx = JSONPaginationEngine.pageIndex(in: pagedChapters, containing: targetId)
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    currentPageIndex = idx
+                }
+                viewModel.pendingScrollBlockId = nil
+            }
+            .onChange(of: speechManager.currentBlockId) { _, spokenBlockId in
+                guard speechManager.isActive, let spokenBlockId else { return }
+                viewModel.recordVisibleBlock(spokenBlockId)
+                let idx = JSONPaginationEngine.pageIndex(in: pagedChapters, containing: spokenBlockId)
+                if idx != currentPageIndex {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        currentPageIndex = idx
+                    }
                 }
             }
         }
+    }
+
+    private var paginationSignature: String {
+        "\(settings.readingMode.rawValue)|\(settings.fontFamily.rawValue)|\(settings.baseFontSize)|\(settings.enToZhScale)|\(settings.lineSpacingMultiplier)"
+    }
+
+    private func repaginate(chapter: BookChapter, size: CGSize, anchorBlockId: String?) {
+        guard size.width > 100 && size.height > 100 else { return }
+        lastViewportSize = size
+        let spec = JSONPaginationEngine.LayoutSpec(
+            viewportWidth: size.width,
+            viewportHeight: size.height,
+            readingMode: settings.readingMode,
+            fontFamily: settings.fontFamily,
+            englishFontSize: settings.englishFontSize,
+            chineseFontSize: settings.chineseFontSize,
+            lineSpacingMultiplier: settings.lineSpacingMultiplier,
+            paragraphSpacing: CGFloat(settings.paragraphSpacing),
+            isFirstChapter: viewModel.currentChapterIndex == 0
+        )
+        let pages = JSONPaginationEngine.paginate(chapter: chapter, spec: spec)
+        pagedChapters = pages
+        let targetPage = JSONPaginationEngine.pageIndex(in: pages, containing: anchorBlockId)
+        currentPageIndex = max(0, min(targetPage, pages.count - 1))
+    }
+
+    private func turnToPreviousPage() {
+        if currentPageIndex > 0 {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                currentPageIndex -= 1
+            }
+        } else if viewModel.hasPreviousChapter {
+            viewModel.goToPreviousChapter()
+        }
+    }
+
+    private func turnToNextPage() {
+        if currentPageIndex + 1 < pagedChapters.count {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                currentPageIndex += 1
+            }
+        } else if viewModel.hasNextChapter {
+            viewModel.goToNextChapter()
+        }
+    }
+
+    // MARK: - Shared Row & Bars
+
+    private func blockRow(block: BookBlock) -> some View {
+        BlockRowView(
+            block: block,
+            settings: settings,
+            activeSpeechLanguage: speechManager.isActive && speechManager.currentBlockId == block.id
+                ? speechManager.currentLanguage
+                : nil,
+            enHighlights: annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "en"),
+            zhHighlights: annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "zh"),
+            onWordTap: { word in
+                lookupTerm = DictionaryTerm(term: word)
+            },
+            onFootnoteTap: { fnId in
+                if let fn = viewModel.footnote(for: fnId) {
+                    activeFootnote = fn
+                }
+            },
+            onBackgroundTap: {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    chromeVisible.toggle()
+                }
+            },
+            onSpeakFromHere: {
+                startSpeech(fromBlockId: block.id)
+            },
+            onCreateHighlight: { lang, range, quote, color in
+                saveHighlight(
+                    blockId: block.id,
+                    language: lang,
+                    range: range,
+                    quote: quote,
+                    color: color,
+                    note: ""
+                )
+            },
+            onCreateNote: { lang, range, quote in
+                pendingNoteDraft = PendingNoteDraft(
+                    blockId: block.id,
+                    language: lang,
+                    range: range,
+                    quote: quote
+                )
+            },
+            onTapHighlight: { hl in
+                editingHighlight = hl
+            }
+        )
+    }
+
+    private func bottomUnifiedBar(book: StructuredBook, chapter: BookChapter) -> some View {
+        let isPaged = settings.pageTurnStyle == .paged
+        let pageInfo = isPaged && !pagedChapters.isEmpty
+            ? "第 \(currentPageIndex + 1)/\(pagedChapters.count) 页 · "
+            : ""
+        return UnifiedReaderBottomBar(
+            title: settings.readingMode == .en ? chapter.title.en : chapter.title.zh,
+            subtitle: "\(pageInfo)\(viewModel.currentChapterIndex + 1)/\(book.chapters.count) 章 · \(Int(round(viewModel.overallProgressFraction * 100)))%\(settings.tapWordLookupEnabled ? " · 点词查词" : "")",
+            palette: palette,
+            hasPrevious: isPaged ? (currentPageIndex > 0 || viewModel.hasPreviousChapter) : viewModel.hasPreviousChapter,
+            hasNext: isPaged ? (currentPageIndex + 1 < pagedChapters.count || viewModel.hasNextChapter) : viewModel.hasNextChapter,
+            onPrevious: {
+                if isPaged { turnToPreviousPage() } else { viewModel.goToPreviousChapter() }
+            },
+            onNext: {
+                if isPaged { turnToNextPage() } else { viewModel.goToNextChapter() }
+            },
+            onTitleTap: { showTOC = true }
+        )
     }
 
     private func toggleCurrentBookmark() {

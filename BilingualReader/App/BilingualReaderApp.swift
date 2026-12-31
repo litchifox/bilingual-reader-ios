@@ -93,6 +93,16 @@ struct BilingualReaderApp: App {
                 annotationStore: annotationStore,
                 speechManager: speechManager
             )
+        case .asciidoc:
+            AsciiDocReaderView(
+                bookId: target.book.id,
+                title: target.book.displayTitle,
+                fileURL: target.fileURL,
+                settings: settings,
+                progressStore: progressStore,
+                annotationStore: annotationStore,
+                speechManager: speechManager
+            )
         case .pdf:
             PDFReaderView(
                 bookId: target.book.id,

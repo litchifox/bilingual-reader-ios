@@ -28,6 +28,7 @@ struct JSONReaderView: View {
     @State private var pendingNoteDraft: PendingNoteDraft?
     @State private var editingHighlight: TextHighlight?
     @State private var chromeVisible = true
+    @State private var activeSelectionCount = 0
 
     init(
         bookId: String,
@@ -370,26 +371,21 @@ struct JSONReaderView: View {
                             .padding(.horizontal, 20)
                             .padding(.top, 12)
                             .padding(.bottom, 24)
-                            .frame(minHeight: geo.size.height - 8, alignment: .topLeading)
+                            .frame(minWidth: geo.size.width, minHeight: geo.size.height - 8, alignment: .topLeading)
+                            .background {
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { location in
+                                        guard activeSelectionCount == 0 else { return }
+                                        handlePagedAreaTap(x: location.x, width: geo.size.width)
+                                    }
+                            }
                         }
                         .tag(page.index)
                         .id("\(chapter.id)-page-\(page.index)")
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-
-                // Subtle left / right edge tap hotzones for one-handed Kindle page turns
-                HStack(spacing: 0) {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .frame(width: 24)
-                        .onTapGesture { turnToPreviousPage() }
-                    Spacer()
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .frame(width: 24)
-                        .onTapGesture { turnToNextPage() }
-                }
             }
             .onAppear {
                 repaginate(
@@ -544,6 +540,19 @@ struct JSONReaderView: View {
         return .top
     }
 
+    private func handlePagedAreaTap(x: CGFloat, width: CGFloat) {
+        switch KindleTapZone.classify(x: x, width: width) {
+        case .previousPage:
+            turnToPreviousPage()
+        case .nextPage:
+            turnToNextPage()
+        case .center:
+            withAnimation(.easeInOut(duration: 0.2)) {
+                chromeVisible.toggle()
+            }
+        }
+    }
+
     private func turnToPreviousPage() {
         if currentPageIndex > 0 {
             withAnimation(.easeInOut(duration: 0.2)) {
@@ -593,6 +602,13 @@ struct JSONReaderView: View {
                     chromeVisible.toggle()
                 }
             },
+            onSideTap: settings.pageTurnStyle == .paged ? { delta in
+                if delta < 0 {
+                    turnToPreviousPage()
+                } else if delta > 0 {
+                    turnToNextPage()
+                }
+            } : nil,
             onSpeakFromHere: {
                 startSpeech(fromBlockId: block.id)
             },
@@ -620,6 +636,9 @@ struct JSONReaderView: View {
             },
             onTapHighlight: { hl in
                 editingHighlight = hl
+            },
+            onSelectionStateChanged: { isSelecting in
+                activeSelectionCount = max(0, activeSelectionCount + (isSelecting ? 1 : -1))
             }
         )
     }

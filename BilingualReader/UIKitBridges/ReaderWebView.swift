@@ -127,6 +127,8 @@ struct ReaderWebView: UIViewRepresentable {
         var lastPageCommandToken = 0
         var lastClearSelectionToken = 0
         var lastHighlightsSignature = ""
+        var lastStyleSignature = ""
+        var hasWebSelection = false
 
         init(parent: ReaderWebView) {
             self.parent = parent
@@ -135,6 +137,9 @@ struct ReaderWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isPageReady = true
             lastHighlightsSignature = ""
+            lastStyleSignature = ""
+            hasWebSelection = false
+            webView.scrollView.isScrollEnabled = true
             injectBridgeScripts(into: webView)
             applyStyleSettings(to: webView)
             applyWebHighlights(to: webView)
@@ -235,10 +240,16 @@ struct ReaderWebView: UIViewRepresentable {
                 let start = body["startOffset"] as? Int ?? 0
                 let len = body["length"] as? Int ?? text.utf16.count
                 DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.hasWebSelection = !text.isEmpty
+                    if self.parent.isPaged, let webView = self.webView {
+                        // Prevent horizontal page swipe from hijacking selection handle drags in EPUB paged mode
+                        webView.scrollView.isScrollEnabled = !self.hasWebSelection
+                    }
                     if text.isEmpty {
-                        self?.parent.onSelectionChanged?(nil)
+                        self.parent.onSelectionChanged?(nil)
                     } else {
-                        self?.parent.onSelectionChanged?(WebTextSelection(text: text, startOffset: start, length: len))
+                        self.parent.onSelectionChanged?(WebTextSelection(text: text, startOffset: start, length: len))
                     }
                 }
             } else if type == "highlightTap",
@@ -251,6 +262,10 @@ struct ReaderWebView: UIViewRepresentable {
         }
 
         func applyStyleSettings(to webView: WKWebView) {
+            let styleSig = "\(parent.readingMode.rawValue)|\(parent.theme.rawValue)|\(parent.fontFamily.rawValue)|\(Int(round(parent.fontSize)))|\(String(format: "%.2f", parent.lineSpacing))|\(parent.isPaged)"
+            guard styleSig != lastStyleSignature else { return }
+            lastStyleSignature = styleSig
+
             let palette = parent.theme.palette
             let modeStr = parent.readingMode.htmlModeArgument
             let themeStr = parent.theme.rawValue
@@ -337,6 +352,7 @@ struct ReaderWebView: UIViewRepresentable {
                 """
                 webView.evaluateJavaScript(js, completionHandler: nil)
                 webView.scrollView.isPagingEnabled = parent.isPaged
+                webView.scrollView.isScrollEnabled = parent.isPaged ? !hasWebSelection : true
                 webView.scrollView.showsHorizontalScrollIndicator = false
             }
         }
@@ -457,17 +473,28 @@ struct ReaderWebView: UIViewRepresentable {
                   }
                 }, 220);
               }, { passive: true });
+              window.__hadSelection = false;
+              window.__lastSelectionClearedAt = 0;
               document.addEventListener('selectionchange', function() {
                 var sel = window.getSelection();
                 if (!sel || sel.isCollapsed || !sel.rangeCount) {
+                  if (window.__hadSelection) {
+                    window.__hadSelection = false;
+                    window.__lastSelectionClearedAt = Date.now();
+                  }
                   window.webkit.messageHandlers.readerBridge.postMessage({ type: 'selection', text: '', startOffset: 0, length: 0 });
                   return;
                 }
                 var txt = sel.toString().trim();
                 if (!txt) {
+                  if (window.__hadSelection) {
+                    window.__hadSelection = false;
+                    window.__lastSelectionClearedAt = Date.now();
+                  }
                   window.webkit.messageHandlers.readerBridge.postMessage({ type: 'selection', text: '', startOffset: 0, length: 0 });
                   return;
                 }
+                window.__hadSelection = true;
                 var range = sel.getRangeAt(0);
                 var pre = document.createRange();
                 pre.selectNodeContents(document.body);
@@ -550,13 +577,14 @@ struct ReaderWebView: UIViewRepresentable {
                 }
                 var sel = window.getSelection();
                 if (sel && sel.toString().trim().length > 0) return;
+                if (Date.now() - (window.__lastSelectionClearedAt || 0) < 350) return;
                 if (e.target && e.target.closest && e.target.closest('a, button, summary, details')) return;
                 var w = window.innerWidth || 1;
-                if (window.__isPagedMode && e.clientX <= w * 0.22) {
+                if (window.__isPagedMode && e.clientX <= w * 0.24) {
                   window.__turnPage(-1);
-                } else if (window.__isPagedMode && e.clientX >= w * 0.78) {
+                } else if (window.__isPagedMode && e.clientX >= w * 0.76) {
                   window.__turnPage(1);
-                } else if (e.clientX > w * 0.22 && e.clientX < w * 0.78) {
+                } else if (e.clientX > w * 0.24 && e.clientX < w * 0.76) {
                   if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge) {
                     window.webkit.messageHandlers.readerBridge.postMessage({ type: 'centerTap' });
                   }

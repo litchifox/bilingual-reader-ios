@@ -118,15 +118,15 @@ enum ReaderFontFamily: String, CaseIterable, Codable, Identifiable, Sendable {
 }
 
 enum PageTurnStyle: String, CaseIterable, Codable, Identifiable, Sendable {
-    case scroll
     case paged
+    case scroll
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .scroll: return "上下滚动"
         case .paged: return "左右翻页"
+        case .scroll: return "上下滚动"
         }
     }
 }
@@ -141,7 +141,7 @@ struct ReaderSettingsSnapshot: Codable, Equatable, Sendable {
     var tapWordLookupEnabled: Bool = true
     var paragraphSpacing: Double = 20.0
     var autoResumeOnLaunch: Bool = true
-    var pageTurnStyle: PageTurnStyle = .scroll
+    var pageTurnStyle: PageTurnStyle = .paged
 
     enum CodingKeys: String, CodingKey {
         case readingMode, theme, fontFamily, baseFontSize, enToZhScale

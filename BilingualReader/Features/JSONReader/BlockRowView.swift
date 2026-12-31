@@ -9,10 +9,12 @@ struct BlockRowView: View {
     let onWordTap: (String) -> Void
     let onFootnoteTap: (String) -> Void
     let onBackgroundTap: () -> Void
+    var onSideTap: ((Int) -> Void)? = nil
     var onSpeakFromHere: (() -> Void)? = nil
     var onCreateHighlight: ((String, NSRange, String, HighlightColor) -> Void)? = nil
     var onCreateNote: ((String, NSRange, String) -> Void)? = nil
     var onTapHighlight: ((TextHighlight) -> Void)? = nil
+    var onSelectionStateChanged: ((Bool) -> Void)? = nil
 
     private var palette: ThemePalette { settings.palette }
     private var isSpeakingEn: Bool { activeSpeechLanguage == .en }
@@ -50,15 +52,6 @@ struct BlockRowView: View {
             RoundedRectangle(cornerRadius: 10)
                 .stroke(activeSpeechLanguage != nil ? palette.accentColor.opacity(0.35) : .clear, lineWidth: 1)
         )
-        .contextMenu {
-            if let onSpeakFromHere {
-                Button {
-                    onSpeakFromHere()
-                } label: {
-                    Label("从本段开始语音朗读", systemImage: "speaker.wave.2")
-                }
-            }
-        }
         .padding(.bottom, block.type == .heading ? 6 : settings.paragraphSpacing)
     }
 
@@ -81,12 +74,15 @@ struct BlockRowView: View {
                     onWordTap: onWordTap,
                     onFootnoteTap: onFootnoteTap,
                     onBackgroundTap: onBackgroundTap,
+                    onSideTap: onSideTap,
+                    onSpeakFromHere: onSpeakFromHere,
                     onCreateHighlight: { range, quote, color in
                         onCreateHighlight?("en", range, quote, color)
                     },
                     onCreateNote: { range, quote in
                         onCreateNote?("en", range, quote)
-                    }
+                    },
+                    onSelectionStateChanged: onSelectionStateChanged
                 )
             }
             if settings.readingMode != .en && !block.zh.isEmpty {
@@ -104,12 +100,15 @@ struct BlockRowView: View {
                     onWordTap: onWordTap,
                     onFootnoteTap: onFootnoteTap,
                     onBackgroundTap: onBackgroundTap,
+                    onSideTap: onSideTap,
+                    onSpeakFromHere: onSpeakFromHere,
                     onCreateHighlight: { range, quote, color in
                         onCreateHighlight?("zh", range, quote, color)
                     },
                     onCreateNote: { range, quote in
                         onCreateNote?("zh", range, quote)
-                    }
+                    },
+                    onSelectionStateChanged: onSelectionStateChanged
                 )
             }
         }
@@ -136,12 +135,15 @@ struct BlockRowView: View {
                         onWordTap: onWordTap,
                         onFootnoteTap: onFootnoteTap,
                         onBackgroundTap: onBackgroundTap,
+                        onSideTap: onSideTap,
+                        onSpeakFromHere: onSpeakFromHere,
                         onCreateHighlight: { range, quote, color in
                             onCreateHighlight?("en", range, quote, color)
                         },
                         onCreateNote: { range, quote in
                             onCreateNote?("en", range, quote)
-                        }
+                        },
+                        onSelectionStateChanged: onSelectionStateChanged
                     )
                     if let attr = block.attribution, !attr.en.isEmpty {
                         Text("— \(attr.en)")
@@ -177,12 +179,15 @@ struct BlockRowView: View {
                         onWordTap: onWordTap,
                         onFootnoteTap: onFootnoteTap,
                         onBackgroundTap: onBackgroundTap,
+                        onSideTap: onSideTap,
+                        onSpeakFromHere: onSpeakFromHere,
                         onCreateHighlight: { range, quote, color in
                             onCreateHighlight?("zh", range, quote, color)
                         },
                         onCreateNote: { range, quote in
                             onCreateNote?("zh", range, quote)
-                        }
+                        },
+                        onSelectionStateChanged: onSelectionStateChanged
                     )
                     if let attr = block.attribution, !attr.zh.isEmpty {
                         Text("—— \(attr.zh)")
@@ -216,12 +221,15 @@ struct BlockRowView: View {
                     onWordTap: onWordTap,
                     onFootnoteTap: onFootnoteTap,
                     onBackgroundTap: onBackgroundTap,
+                    onSideTap: onSideTap,
+                    onSpeakFromHere: onSpeakFromHere,
                     onCreateHighlight: { range, quote, color in
                         onCreateHighlight?("en", range, quote, color)
                     },
                     onCreateNote: { range, quote in
                         onCreateNote?("en", range, quote)
-                    }
+                    },
+                    onSelectionStateChanged: onSelectionStateChanged
                 )
 
                 if settings.readingMode == .bilingual {
@@ -258,12 +266,15 @@ struct BlockRowView: View {
                     onWordTap: onWordTap,
                     onFootnoteTap: onFootnoteTap,
                     onBackgroundTap: onBackgroundTap,
+                    onSideTap: onSideTap,
+                    onSpeakFromHere: onSpeakFromHere,
                     onCreateHighlight: { range, quote, color in
                         onCreateHighlight?("zh", range, quote, color)
                     },
                     onCreateNote: { range, quote in
                         onCreateNote?("zh", range, quote)
-                    }
+                    },
+                    onSelectionStateChanged: onSelectionStateChanged
                 )
                 .padding(isSpeakingZh ? 8 : 0)
                 .background(isSpeakingZh ? palette.accentColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 8))

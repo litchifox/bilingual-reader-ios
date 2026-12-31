@@ -36,6 +36,7 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
     let clearSelectionTrigger: Int
     let onPageChanged: (Int) -> Void
     let onCenterTap: () -> Void
+    let onSideTap: (Int) -> Void
     let onSelectionChanged: (PDFSelectionPayload?) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -59,6 +60,7 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
         pdfView.addGestureRecognizer(tap)
+        context.coordinator.tapGestureRecognizer = tap
 
         NotificationCenter.default.addObserver(
             context.coordinator,
@@ -138,22 +140,72 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: PDFKitViewRepresentable
         weak var pdfView: PDFView?
+        weak var tapGestureRecognizer: UITapGestureRecognizer?
         var lastJumpTrigger: Int = 0
         var lastSearchJumpTrigger: Int = 0
         var lastHighlightJumpTrigger: Int = 0
         var lastPagedHorizontal: Bool = false
         var lastClearSelectionTrigger: Int = 0
         private var lastSyncedSignature: String = ""
+        private var hadSelection: Bool = false
+        var lastSelectionClearedAt: Date = .distantPast
 
         init(parent: PDFKitViewRepresentable) {
             self.parent = parent
+        }
+
+        private var hasActiveSelection: Bool {
+            guard let sel = pdfView?.currentSelection,
+                  let text = sel.string?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                return false
+            }
+            return !text.isEmpty
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard gestureRecognizer === tapGestureRecognizer else { return true }
+            if hasActiveSelection || Date().timeIntervalSince(lastSelectionClearedAt) < 0.35 {
+                return false
+            }
+            return true
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard gestureRecognizer === tapGestureRecognizer else { return true }
+            if hasActiveSelection || Date().timeIntervalSince(lastSelectionClearedAt) < 0.35 {
+                return false
+            }
+            return true
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard gestureRecognizer === tapGestureRecognizer else { return false }
+            if let otherTap = otherGestureRecognizer as? UITapGestureRecognizer,
+               otherTap.numberOfTapsRequired > 1 {
+                return true
+            }
+            if let longPress = otherGestureRecognizer as? UILongPressGestureRecognizer,
+               longPress.minimumPressDuration >= 0.15 {
+                return true
+            }
+            return false
         }
 
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            true
+            guard gestureRecognizer === tapGestureRecognizer else { return false }
+            if hasActiveSelection {
+                return false
+            }
+            if otherGestureRecognizer is UILongPressGestureRecognizer || otherGestureRecognizer is UIPanGestureRecognizer {
+                return false
+            }
+            return true
         }
 
         @objc func pageChanged(_ notification: Notification) {
@@ -174,11 +226,16 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
                   let rawText = sel.string?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !rawText.isEmpty,
                   let firstPage = sel.pages.first else {
+                if hadSelection {
+                    hadSelection = false
+                    lastSelectionClearedAt = Date()
+                }
                 DispatchQueue.main.async { [weak self] in
                     self?.parent.onSelectionChanged(nil)
                 }
                 return
             }
+            hadSelection = true
 
             let pageIndex = doc.index(for: firstPage)
             guard pageIndex != NSNotFound else { return }
@@ -235,14 +292,22 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
         @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
             guard recognizer.state == .ended,
                   let pdfView else { return }
-            if let sel = pdfView.currentSelection, (sel.string?.isEmpty == false) {
+            if hasActiveSelection || Date().timeIntervalSince(lastSelectionClearedAt) < 0.35 {
                 return
             }
             let loc = recognizer.location(in: pdfView)
             let width = pdfView.bounds.width
             guard width > 0 else { return }
-            // Center 50% toggles immersive chrome
-            if loc.x > width * 0.25 && loc.x < width * 0.75 {
+            if parent.isPagedHorizontal {
+                switch KindleTapZone.classify(x: loc.x, width: width) {
+                case .previousPage:
+                    parent.onSideTap(-1)
+                case .nextPage:
+                    parent.onSideTap(1)
+                case .center:
+                    parent.onCenterTap()
+                }
+            } else if loc.x > width * 0.25 && loc.x < width * 0.75 {
                 parent.onCenterTap()
             }
         }
@@ -261,8 +326,11 @@ struct PDFReaderView: View {
     @State private var outlineEntries: [PDFOutlineEntry] = []
     @State private var currentPageIndex: Int = 0
     @State private var pageJumpTrigger: Int = 0
-    @State private var isPagedHorizontal: Bool = false
     @State private var chromeVisible: Bool = true
+
+    private var isPagedHorizontal: Bool {
+        settings.pageTurnStyle == .paged
+    }
 
     @State private var showTOC = false
     @State private var showAnnotations = false
@@ -323,6 +391,9 @@ struct PDFReaderView: View {
                             chromeVisible.toggle()
                         }
                     },
+                    onSideTap: { delta in
+                        jumpToPage(currentPageIndex + delta)
+                    },
                     onSelectionChanged: { payload in
                         currentPDFSelection = payload
                     }
@@ -352,7 +423,7 @@ struct PDFReaderView: View {
                 .accessibilityLabel("书签")
 
                 Button {
-                    isPagedHorizontal.toggle()
+                    settings.pageTurnStyle = isPagedHorizontal ? .scroll : .paged
                 } label: {
                     Image(systemName: isPagedHorizontal ? "book.pages" : "scroll")
                 }

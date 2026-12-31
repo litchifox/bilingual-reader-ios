@@ -1037,4 +1037,103 @@ final class BilingualReaderTests: XCTestCase {
         XCTAssertLessThan(coldTime, 3.0)
         XCTAssertLessThan(warmTime, 0.05)
     }
+
+    @MainActor
+    func testInteractiveTextViewGestureGatingAllowsLongTextSelection() {
+        let longText = NSAttributedString(
+            string: "Animals are happy so long as they have health and enough to eat. Human beings, one feels, ought to be, but in the modern world they are not."
+        )
+        let view = InteractiveTextView(
+            attributedText: longText,
+            highlightColor: .systemYellow,
+            tapLookupEnabled: true,
+            onWordTap: { _ in },
+            onFootnoteTap: { _ in }
+        )
+        let coordinator = view.makeCoordinator()
+        let textView = WordLookupTextView(usingTextLayoutManager: false)
+        textView.attributedText = longText
+        let tap = UITapGestureRecognizer(target: coordinator, action: #selector(InteractiveTextView.Coordinator.handleTap(_:)))
+        textView.addGestureRecognizer(tap)
+        coordinator.textView = textView
+        coordinator.textViewObjectId = ObjectIdentifier(textView)
+        coordinator.tapGestureRecognizer = tap
+        coordinator.lastAppliedAttributedText = longText
+
+        // 1. With no selection, single tap can begin and must require failure of double-tap and long-press
+        let doubleTap = UITapGestureRecognizer()
+        doubleTap.numberOfTapsRequired = 2
+        textView.addGestureRecognizer(doubleTap)
+        let longPress = UILongPressGestureRecognizer()
+        longPress.minimumPressDuration = 0.5
+        textView.addGestureRecognizer(longPress)
+        let pan = UIPanGestureRecognizer()
+        textView.addGestureRecognizer(pan)
+
+        XCTAssertTrue(coordinator.gestureRecognizerShouldBegin(tap))
+        XCTAssertTrue(coordinator.gestureRecognizer(tap, shouldRequireFailureOf: doubleTap))
+        XCTAssertTrue(coordinator.gestureRecognizer(tap, shouldRequireFailureOf: longPress))
+        XCTAssertFalse(coordinator.gestureRecognizer(tap, shouldRecognizeSimultaneouslyWith: longPress))
+        XCTAssertFalse(coordinator.gestureRecognizer(tap, shouldRecognizeSimultaneouslyWith: pan))
+
+        // 2. When long text is selected, custom single-tap must stay completely inactive
+        textView.selectedRange = NSRange(location: 0, length: 64)
+        coordinator.textViewDidChangeSelection(textView)
+        XCTAssertTrue(coordinator.isSelectingText)
+        XCTAssertFalse(coordinator.gestureRecognizerShouldBegin(tap))
+        XCTAssertFalse(coordinator.gestureRecognizer(tap, shouldRecognizeSimultaneouslyWith: doubleTap))
+
+        // 3. Clearing selection starts a brief cooldown so dismissal tap does not trigger dictionary lookup
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        coordinator.textViewDidChangeSelection(textView)
+        XCTAssertFalse(coordinator.isSelectingText)
+        XCTAssertFalse(coordinator.gestureRecognizerShouldBegin(tap))
+    }
+
+    @MainActor
+    func testSelectionScrollLockDisablesPagingAndRestoresRefCounted() {
+        let pagingScrollView = UIScrollView()
+        pagingScrollView.isPagingEnabled = true
+        pagingScrollView.isScrollEnabled = true
+
+        let verticalScrollView = UIScrollView()
+        verticalScrollView.isPagingEnabled = false
+        verticalScrollView.delaysContentTouches = true
+
+        let textViewA = WordLookupTextView(usingTextLayoutManager: false)
+        let textViewB = WordLookupTextView(usingTextLayoutManager: false)
+        pagingScrollView.addSubview(verticalScrollView)
+        verticalScrollView.addSubview(textViewA)
+        verticalScrollView.addSubview(textViewB)
+
+        // Acquire from A: paging scroll disabled, vertical scroll delaysContentTouches disabled
+        SelectionScrollLock.shared.acquire(for: textViewA)
+        XCTAssertFalse(pagingScrollView.isScrollEnabled)
+        XCTAssertFalse(verticalScrollView.delaysContentTouches)
+
+        // Overlapping acquire from B must keep lock active after A releases
+        SelectionScrollLock.shared.acquire(for: textViewB)
+        SelectionScrollLock.shared.release(for: ObjectIdentifier(textViewA))
+        XCTAssertFalse(pagingScrollView.isScrollEnabled)
+        XCTAssertFalse(verticalScrollView.delaysContentTouches)
+
+        // Once B releases too, original states are restored
+        SelectionScrollLock.shared.release(for: ObjectIdentifier(textViewB))
+        XCTAssertTrue(pagingScrollView.isScrollEnabled)
+        XCTAssertTrue(verticalScrollView.delaysContentTouches)
+    }
+
+    @MainActor
+    func testDefaultPageTurnStyleIsPagedAndKindleTapZoneClassification() {
+        let suite = UserDefaults(suiteName: "test.default.paged.\(UUID().uuidString)")!
+        let freshSettings = ReaderSettings(defaults: suite)
+        XCTAssertEqual(freshSettings.pageTurnStyle, .paged)
+
+        let width: CGFloat = 393
+        XCTAssertEqual(KindleTapZone.classify(x: 10, width: width), .previousPage)
+        XCTAssertEqual(KindleTapZone.classify(x: width * 0.23, width: width), .previousPage)
+        XCTAssertEqual(KindleTapZone.classify(x: width * 0.50, width: width), .center)
+        XCTAssertEqual(KindleTapZone.classify(x: width * 0.77, width: width), .nextPage)
+        XCTAssertEqual(KindleTapZone.classify(x: width - 8, width: width), .nextPage)
+    }
 }

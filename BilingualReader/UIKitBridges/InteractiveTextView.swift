@@ -2,6 +2,96 @@ import NaturalLanguage
 import SwiftUI
 import UIKit
 
+enum KindleTapZone: Equatable {
+    case previousPage
+    case center
+    case nextPage
+
+    static let edgeFraction: CGFloat = 0.24
+
+    static func classify(x: CGFloat, width: CGFloat) -> KindleTapZone {
+        guard width > 0 else { return .center }
+        let ratio = x / width
+        if ratio <= edgeFraction { return .previousPage }
+        if ratio >= 1.0 - edgeFraction { return .nextPage }
+        return .center
+    }
+}
+
+/// Reference-counted coordinator that prevents ancestor paging/scrolling containers
+/// from hijacking drag gestures while a `WordLookupTextView` has an active text selection.
+@MainActor
+final class SelectionScrollLock {
+    static let shared = SelectionScrollLock()
+
+    private struct LockEntry {
+        weak var scrollView: UIScrollView?
+        let originalIsScrollEnabled: Bool
+        let originalDelaysContentTouches: Bool
+        var refCount: Int
+    }
+
+    private var entries: [ObjectIdentifier: LockEntry] = [:]
+    private var ownerLocks: [ObjectIdentifier: [ObjectIdentifier]] = [:]
+
+    private init() {}
+
+    func acquire(for textView: UIView) {
+        let ownerId = ObjectIdentifier(textView)
+        guard ownerLocks[ownerId] == nil else { return }
+
+        var lockedScrollIds: [ObjectIdentifier] = []
+        var current = textView.superview
+        while let view = current {
+            if let scrollView = view as? UIScrollView {
+                let svId = ObjectIdentifier(scrollView)
+                lockedScrollIds.append(svId)
+                if var entry = entries[svId] {
+                    entry.refCount += 1
+                    entries[svId] = entry
+                } else {
+                    entries[svId] = LockEntry(
+                        scrollView: scrollView,
+                        originalIsScrollEnabled: scrollView.isScrollEnabled,
+                        originalDelaysContentTouches: scrollView.delaysContentTouches,
+                        refCount: 1
+                    )
+                }
+
+                if scrollView.isPagingEnabled {
+                    // Prevent TabView(.page) horizontal swipe from hijacking selection handle drags
+                    scrollView.isScrollEnabled = false
+                } else {
+                    // Deliver touches to selection grabber handles immediately without 150ms UIScrollView delay
+                    scrollView.delaysContentTouches = false
+                }
+            }
+            current = view.superview
+        }
+
+        if !lockedScrollIds.isEmpty {
+            ownerLocks[ownerId] = lockedScrollIds
+        }
+    }
+
+    func release(for ownerId: ObjectIdentifier) {
+        guard let lockedScrollIds = ownerLocks.removeValue(forKey: ownerId) else { return }
+        for svId in lockedScrollIds {
+            guard var entry = entries[svId] else { continue }
+            entry.refCount -= 1
+            if entry.refCount <= 0 {
+                entries.removeValue(forKey: svId)
+                if let scrollView = entry.scrollView {
+                    scrollView.isScrollEnabled = entry.originalIsScrollEnabled
+                    scrollView.delaysContentTouches = entry.originalDelaysContentTouches
+                }
+            } else {
+                entries[svId] = entry
+            }
+        }
+    }
+}
+
 struct InteractiveTextView: UIViewRepresentable {
     let attributedText: NSAttributedString
     let highlightColor: UIColor
@@ -11,18 +101,23 @@ struct InteractiveTextView: UIViewRepresentable {
     let onWordTap: (String) -> Void
     let onFootnoteTap: (String) -> Void
     var onBackgroundTap: (() -> Void)? = nil
+    var onSideTap: ((Int) -> Void)? = nil
+    var onSpeakFromHere: (() -> Void)? = nil
     var onCreateHighlight: ((NSRange, String, HighlightColor) -> Void)? = nil
     var onCreateNote: ((NSRange, String) -> Void)? = nil
+    var onSelectionStateChanged: ((Bool) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
     }
 
     func makeUIView(context: Context) -> WordLookupTextView {
-        let textView = WordLookupTextView()
+        // Explicit TextKit 1 prevents mid-interaction TextKit 2 -> 1 reconfiguration when reading layoutManager
+        let textView = WordLookupTextView(usingTextLayoutManager: false)
         textView.isEditable = false
         textView.isScrollEnabled = false
         textView.isSelectable = true
+        textView.textDragInteraction?.isEnabled = false
         textView.backgroundColor = .clear
         textView.textContainerInset = .zero
         textView.textContainer.lineFragmentPadding = 0
@@ -36,19 +131,40 @@ struct InteractiveTextView: UIViewRepresentable {
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
         textView.addGestureRecognizer(tap)
-        context.coordinator.textView = textView
 
-        textView.attributedText = composedAttributedText
+        context.coordinator.textView = textView
+        context.coordinator.textViewObjectId = ObjectIdentifier(textView)
+        context.coordinator.tapGestureRecognizer = tap
+
+        let desired = composedAttributedText
+        textView.attributedText = desired
+        context.coordinator.lastAppliedAttributedText = desired
         return textView
     }
 
     func updateUIView(_ uiView: WordLookupTextView, context: Context) {
         context.coordinator.parent = self
         let desired = composedAttributedText
-        if !uiView.attributedText.isEqual(to: desired) {
+        // Compare against lastAppliedAttributedText (not uiView.attributedText, which UIKit normalizes internally)
+        // so SwiftUI state refreshes during scrolling never overwrite attributedText and kill active text selections.
+        if context.coordinator.lastAppliedAttributedText?.isEqual(to: desired) != true {
+            let previousSelection = uiView.selectedRange
             uiView.attributedText = desired
+            context.coordinator.lastAppliedAttributedText = desired
+            if previousSelection.length > 0 {
+                let maxLen = desired.length
+                let clampedStart = min(previousSelection.location, maxLen)
+                let clampedLen = min(previousSelection.length, maxLen - clampedStart)
+                if clampedLen > 0 {
+                    uiView.selectedRange = NSRange(location: clampedStart, length: clampedLen)
+                }
+            }
             uiView.invalidateIntrinsicContentSize()
         }
+    }
+
+    static func dismantleUIView(_ uiView: WordLookupTextView, coordinator: Coordinator) {
+        coordinator.cleanupSelectionState()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: WordLookupTextView, context: Context) -> CGSize? {
@@ -78,49 +194,171 @@ struct InteractiveTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: InteractiveTextView
         weak var textView: WordLookupTextView?
+        var textViewObjectId: ObjectIdentifier?
+        weak var tapGestureRecognizer: UITapGestureRecognizer?
+        var lastAppliedAttributedText: NSAttributedString?
         private var clearHighlightWorkItem: DispatchWorkItem?
+        private var hasPendingFlashCleanup = false
+        private(set) var isSelectingText = false
+        var lastSelectionClearedAt: Date = .distantPast
 
         init(parent: InteractiveTextView) {
             self.parent = parent
+        }
+
+        @MainActor
+        func cleanupSelectionState() {
+            clearHighlightWorkItem?.cancel()
+            clearHighlightWorkItem = nil
+            if let id = textViewObjectId {
+                SelectionScrollLock.shared.release(for: id)
+            }
+            if isSelectingText {
+                isSelectingText = false
+                parent.onSelectionStateChanged?(false)
+            }
+        }
+
+        // MARK: - UIGestureRecognizerDelegate
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard gestureRecognizer === tapGestureRecognizer, let textView else { return true }
+            if textView.selectedRange.length > 0 {
+                return false
+            }
+            if Date().timeIntervalSince(lastSelectionClearedAt) < 0.35 {
+                return false
+            }
+            return true
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard gestureRecognizer === tapGestureRecognizer, let textView else { return true }
+            if textView.selectedRange.length > 0 {
+                return false
+            }
+            if Date().timeIntervalSince(lastSelectionClearedAt) < 0.35 {
+                return false
+            }
+            return true
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard gestureRecognizer === tapGestureRecognizer, let textView else { return false }
+            guard let otherView = otherGestureRecognizer.view,
+                  otherView === textView || otherView.isDescendant(of: textView) else {
+                return false
+            }
+            // Wait for UITextView's double-tap selection recognizer so double-tap selects words instead of opening dictionary
+            if let otherTap = otherGestureRecognizer as? UITapGestureRecognizer,
+               otherTap.numberOfTapsRequired > 1 {
+                return true
+            }
+            // Wait for UITextView's long-press selection / loupe recognizer (fails immediately on quick single-tap)
+            if let longPress = otherGestureRecognizer as? UILongPressGestureRecognizer,
+               longPress.minimumPressDuration >= 0.15 {
+                return true
+            }
+            return false
         }
 
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            true
+            guard gestureRecognizer === tapGestureRecognizer, let textView else { return false }
+            if textView.selectedRange.length > 0 {
+                return false
+            }
+            if otherGestureRecognizer is UILongPressGestureRecognizer || otherGestureRecognizer is UIPanGestureRecognizer {
+                return false
+            }
+            if let otherTap = otherGestureRecognizer as? UITapGestureRecognizer,
+               otherTap.numberOfTapsRequired == 1 {
+                return true
+            }
+            return false
+        }
+
+        // MARK: - Selection Lifecycle
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            let hasSelection = textView.selectedRange.length > 0
+            if hasSelection {
+                clearHighlightWorkItem?.cancel()
+                clearHighlightWorkItem = nil
+                if !isSelectingText {
+                    isSelectingText = true
+                    MainActor.assumeIsolated {
+                        SelectionScrollLock.shared.acquire(for: textView)
+                    }
+                    parent.onSelectionStateChanged?(true)
+                }
+            } else if isSelectingText {
+                isSelectingText = false
+                lastSelectionClearedAt = Date()
+                let ownerId = textViewObjectId ?? ObjectIdentifier(textView)
+                MainActor.assumeIsolated {
+                    SelectionScrollLock.shared.release(for: ownerId)
+                }
+                parent.onSelectionStateChanged?(false)
+                if hasPendingFlashCleanup, let wordView = textView as? WordLookupTextView {
+                    hasPendingFlashCleanup = false
+                    let base = parent.composedAttributedText
+                    wordView.attributedText = base
+                    lastAppliedAttributedText = base
+                }
+            }
         }
 
         @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
             guard recognizer.state == .ended,
                   let textView = recognizer.view as? WordLookupTextView else { return }
 
-            if textView.selectedRange.length > 0 {
-                textView.selectedTextRange = nil
+            // Never clear or interfere with an active text selection, nor trigger right after dismissing one
+            if textView.selectedRange.length > 0 || Date().timeIntervalSince(lastSelectionClearedAt) < 0.35 {
                 return
             }
 
             let location = recognizer.location(in: textView)
-            guard let charIndex = characterIndex(at: location, in: textView) else {
-                parent.onBackgroundTap?()
-                return
-            }
-
             let fullText = textView.attributedText ?? NSAttributedString()
-            guard charIndex >= 0 && charIndex < fullText.length else {
-                parent.onBackgroundTap?()
-                return
-            }
+            let charIndex = characterIndex(at: location, in: textView)
 
-            // 1. Check footnote link first
-            if let url = fullText.attribute(.link, at: charIndex, effectiveRange: nil) as? URL,
+            // 1. Footnote link always wins regardless of horizontal zone
+            if let charIndex,
+               charIndex >= 0 && charIndex < fullText.length,
+               let url = fullText.attribute(.link, at: charIndex, effectiveRange: nil) as? URL,
                url.scheme == InlineMarkupParser.footnoteURLScheme,
                let fnId = url.host?.removingPercentEncoding {
                 parent.onFootnoteTap(fnId)
                 return
             }
 
-            // 2. Tap-to-lookup word
+            // 2. Kindle-style left/right side tap in paged mode (no overlay, never blocks text selection)
+            if let onSideTap = parent.onSideTap {
+                let refView: UIView = textView.window ?? textView
+                let refPoint = recognizer.location(in: refView)
+                switch KindleTapZone.classify(x: refPoint.x, width: refView.bounds.width) {
+                case .previousPage:
+                    onSideTap(-1)
+                    return
+                case .nextPage:
+                    onSideTap(1)
+                    return
+                case .center:
+                    break
+                }
+            }
+
+            // 3. Center zone: tap-to-lookup word or toggle toolbar chrome
+            guard let charIndex, charIndex >= 0 && charIndex < fullText.length else {
+                parent.onBackgroundTap?()
+                return
+            }
+
             guard parent.tapLookupEnabled else {
                 parent.onBackgroundTap?()
                 return
@@ -195,6 +433,15 @@ struct InteractiveTextView: UIViewRepresentable {
                 )
             }
 
+            if let onSpeakFromHere = parent.onSpeakFromHere {
+                customItems.append(
+                    UIAction(title: "从本段朗读", image: UIImage(systemName: "speaker.wave.2")) { [weak textView] _ in
+                        textView?.selectedTextRange = nil
+                        onSpeakFromHere()
+                    }
+                )
+            }
+
             return UIMenu(children: customItems + suggestedActions)
         }
 
@@ -247,16 +494,23 @@ struct InteractiveTextView: UIViewRepresentable {
 
         private func flashHighlight(range: NSRange, in textView: WordLookupTextView) {
             clearHighlightWorkItem?.cancel()
+            guard textView.selectedRange.length == 0 else { return }
             let base = parent.composedAttributedText
             guard range.location + range.length <= base.length else { return }
 
             let mutable = NSMutableAttributedString(attributedString: base)
             mutable.addAttribute(.backgroundColor, value: parent.highlightColor, range: range)
             textView.attributedText = mutable
+            hasPendingFlashCleanup = true
 
             let work = DispatchWorkItem { [weak self, weak textView] in
                 guard let self, let textView else { return }
-                textView.attributedText = self.parent.composedAttributedText
+                // Never overwrite attributedText while the user has started a text selection
+                guard textView.selectedRange.length == 0 else { return }
+                self.hasPendingFlashCleanup = false
+                let restored = self.parent.composedAttributedText
+                textView.attributedText = restored
+                self.lastAppliedAttributedText = restored
             }
             clearHighlightWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)

@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct BilingualReaderApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var settings = ReaderSettings()
     @State private var progressStore = ProgressStore()
     @State private var annotationStore = AnnotationStore()
@@ -27,6 +28,11 @@ struct BilingualReaderApp: App {
             }
             .onAppear {
                 performColdStartAutoResumeIfNeeded()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase != .active {
+                    progressStore.flush()
+                }
             }
             .onOpenURL { url in
                 if let book = try? libraryStore.importLocalFile(from: url),

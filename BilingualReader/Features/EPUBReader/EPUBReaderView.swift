@@ -86,7 +86,7 @@ struct EPUBReaderView: View {
                     },
                     onPageBoundaryCrossed: { delta in
                         if delta < 0 {
-                            viewModel.goToPrevious()
+                            viewModel.goToPrevious(landOnLastPage: true)
                         } else if delta > 0 {
                             viewModel.goToNext()
                         }
@@ -182,6 +182,9 @@ struct EPUBReaderView: View {
         .preferredColorScheme(settings.theme.colorScheme)
         .task {
             await viewModel.loadEPUB()
+        }
+        .onDisappear {
+            viewModel.flushProgress()
         }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(settings: settings, showBilingualScale: false, showTapLookupToggle: false)

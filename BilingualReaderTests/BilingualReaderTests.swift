@@ -273,12 +273,25 @@ final class BilingualReaderTests: XCTestCase {
         let pages = JSONPaginationEngine.paginate(chapter: ch1, spec: spec)
         XCTAssertGreaterThan(pages.count, 1)
 
-        let flattenedIds = pages.flatMap { $0.blocks.map(\.id) }
-        XCTAssertEqual(flattenedIds, ch1.blocks.map(\.id))
+        // Every block in chapter 1 must appear at least once (long paragraphs may split into sequential slices)
+        var seenOrder: [String] = []
+        for item in pages.flatMap(\.items) {
+            if seenOrder.last != item.block.id {
+                seenOrder.append(item.block.id)
+            }
+        }
+        XCTAssertEqual(seenOrder, ch1.blocks.map(\.id))
+
+        // Verify Russell's ultra-long paragraphs actually split cleanly into multiple slices
+        let longBlockSlices = pages.flatMap(\.items).filter { $0.block.id == "ch01-b005" }
+        XCTAssertGreaterThan(longBlockSlices.count, 1)
+        XCTAssertEqual(longBlockSlices.first?.enUTF16Offset, 0)
+        XCTAssertGreaterThan(longBlockSlices.last?.enUTF16Offset ?? 0, 0)
 
         if let lastId = ch1.blocks.last?.id {
             let lastPageIdx = JSONPaginationEngine.pageIndex(in: pages, containing: lastId)
-            XCTAssertEqual(lastPageIdx, pages.count - 1)
+            XCTAssertTrue(pages[lastPageIdx].items.contains { $0.block.id == lastId })
+            XCTAssertEqual(pages.last?.items.last?.block.id, lastId)
         }
     }
 
@@ -329,5 +342,138 @@ final class BilingualReaderTests: XCTestCase {
             return false
         }
         XCTAssertTrue(hasNormalizedQuote)
+    }
+
+    func testTechnicalAsciiDocRegressionNoInfiniteLoopAndFullSyntax() {
+        // Real-world Spring AI technical AsciiDoc constructs that previously triggered an infinite loop:
+        // `====` admonition delimiters, multiline `[cols=...`, `=nospace`, `[[anchor]]`, tables, code blocks, ordered lists.
+        let technicalAdoc = """
+        = 工具调用循环
+
+        [[the-tool-calling-loop]]
+        == 工具调用循环
+
+        对 `ChatClient` 请求调用 `.call()`，详见 xref:advisors/recursive.adoc[递归 Advisor]。
+
+        image::tools/flow.png[工具调用执行流程, width=800]
+
+        1. Advisor 发送请求。
+        2. 模型返回工具调用。
+           a. 交给 `ToolCallingManager` 执行。
+           b. 追加工具结果。
+
+        [source,java]
+        ----
+        chatClient.prompt("hello")
+            .tools(new FileTools())
+            .call();
+        ----
+
+        [cols="1,2",
+         options="header"]
+        |====
+        | 钩子方法 | 触发时机
+        | `doBeforeCall` | 每次迭代前
+        | `doAfterCall` | 每次迭代后
+        |====
+
+        .社区项目：Spring AI Agent Utils
+        [TIP]
+        ====
+        xref:agents/utils.adoc[Spring AI Agent Utils] 提供 `InterruptAdvisor`。
+        ====
+
+        =nospace-edge-case
+        [unclosed-bracket-line
+        """
+
+        let doc = BilingualAsciiDocParser.parse(technicalAdoc)
+        XCTAssertEqual(doc.title, "工具调用循环")
+        XCTAssertGreaterThanOrEqual(doc.headings.count, 2)
+
+        let hasCode = doc.nodes.contains {
+            if case .codeBlock(let lang, _, let code) = $0.kind {
+                return lang == "java" && code.contains("FileTools")
+            }
+            return false
+        }
+        XCTAssertTrue(hasCode)
+
+        let hasTable = doc.nodes.contains {
+            if case .table(let headers, let rows, _) = $0.kind {
+                return headers == ["钩子方法", "触发时机"] && rows.count == 2
+            }
+            return false
+        }
+        XCTAssertTrue(hasTable)
+
+        let hasAdmonition = doc.nodes.contains {
+            if case .admonition(let kind, let title, let text) = $0.kind {
+                return kind == "TIP" && title == "社区项目：Spring AI Agent Utils" && text.contains("Spring AI Agent Utils")
+            }
+            return false
+        }
+        XCTAssertTrue(hasAdmonition)
+
+        let hasOrdered = doc.nodes.contains {
+            if case .orderedListItem(let marker, _, let indent) = $0.kind {
+                return marker == "a." && indent >= 1
+            }
+            return false
+        }
+        XCTAssertTrue(hasOrdered)
+
+        let hasImage = doc.nodes.contains {
+            if case .image(let path, let alt) = $0.kind {
+                return path == "tools/flow.png" && alt == "工具调用执行流程"
+            }
+            return false
+        }
+        XCTAssertTrue(hasImage)
+    }
+
+    @MainActor
+    func testDebouncedProgressScheduleAndFlush() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("debounce-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ProgressStore(directory: tempDir, debounceNanoseconds: 5_000_000_000)
+        for step in 1...5 {
+            store.scheduleSave(
+                ReadingProgress(
+                    bookId: "book-1",
+                    format: .epub,
+                    chapterIndex: step,
+                    chapterId: "ch-\(step)",
+                    blockId: nil,
+                    scrollFraction: Double(step) * 0.15,
+                    overallFraction: Double(step) * 0.1,
+                    lastReadAt: Date()
+                )
+            )
+        }
+        store.flush()
+
+        let reloaded = ProgressStore(directory: tempDir)
+        let restored = reloaded.progress(for: "book-1", format: .epub)
+        XCTAssertEqual(restored?.chapterIndex, 5)
+        XCTAssertEqual(restored?.scrollFraction ?? 0, 0.75, accuracy: 0.001)
+    }
+
+    func testKeychainStoreRoundTrip() {
+        let testService = "com.litchifox.bilingualreader.tests.keychain"
+        let account = "token-\(UUID().uuidString)"
+        defer { KeychainStore.delete(account: account, service: testService) }
+
+        XCTAssertNil(KeychainStore.read(account: account, service: testService))
+        XCTAssertTrue(KeychainStore.save("ghp_test_secret_123", account: account, service: testService))
+        XCTAssertEqual(KeychainStore.read(account: account, service: testService), "ghp_test_secret_123")
+
+        XCTAssertTrue(KeychainStore.save("ghp_updated_456", account: account, service: testService))
+        XCTAssertEqual(KeychainStore.read(account: account, service: testService), "ghp_updated_456")
+
+        XCTAssertTrue(KeychainStore.delete(account: account, service: testService))
+        XCTAssertNil(KeychainStore.read(account: account, service: testService))
     }
 }

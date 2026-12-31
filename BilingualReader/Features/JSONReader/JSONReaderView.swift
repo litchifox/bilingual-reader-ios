@@ -330,8 +330,12 @@ struct JSONReaderView: View {
                                     chapterHeader(book: book, chapter: chapter)
                                 }
 
-                                ForEach(page.blocks) { block in
-                                    blockRow(block: block)
+                                ForEach(page.items) { pageItem in
+                                    blockRow(
+                                        block: pageItem.block,
+                                        enUTF16Offset: pageItem.enUTF16Offset,
+                                        zhUTF16Offset: pageItem.zhUTF16Offset
+                                    )
                                 }
 
                                 if page.index == pagedChapters.count - 1 {
@@ -423,8 +427,13 @@ struct JSONReaderView: View {
         )
         let pages = JSONPaginationEngine.paginate(chapter: chapter, spec: spec)
         pagedChapters = pages
-        let targetPage = JSONPaginationEngine.pageIndex(in: pages, containing: anchorBlockId)
-        currentPageIndex = max(0, min(targetPage, pages.count - 1))
+        if viewModel.pendingLandOnLastPage {
+            viewModel.pendingLandOnLastPage = false
+            currentPageIndex = max(0, pages.count - 1)
+        } else {
+            let targetPage = JSONPaginationEngine.pageIndex(in: pages, containing: anchorBlockId)
+            currentPageIndex = max(0, min(targetPage, pages.count - 1))
+        }
     }
 
     private func turnToPreviousPage() {
@@ -433,7 +442,7 @@ struct JSONReaderView: View {
                 currentPageIndex -= 1
             }
         } else if viewModel.hasPreviousChapter {
-            viewModel.goToPreviousChapter()
+            viewModel.goToPreviousChapter(landOnLastPage: true)
         }
     }
 
@@ -449,15 +458,20 @@ struct JSONReaderView: View {
 
     // MARK: - Shared Row & Bars
 
-    private func blockRow(block: BookBlock) -> some View {
-        BlockRowView(
+    private func blockRow(block: BookBlock, enUTF16Offset: Int = 0, zhUTF16Offset: Int = 0) -> some View {
+        let rawEnHighlights = annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "en")
+        let rawZhHighlights = annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "zh")
+        let sliceEnHighlights = translateHighlights(rawEnHighlights, offset: enUTF16Offset, sliceLen: (block.en as NSString).length)
+        let sliceZhHighlights = translateHighlights(rawZhHighlights, offset: zhUTF16Offset, sliceLen: (block.zh as NSString).length)
+
+        return BlockRowView(
             block: block,
             settings: settings,
             activeSpeechLanguage: speechManager.isActive && speechManager.currentBlockId == block.id
                 ? speechManager.currentLanguage
                 : nil,
-            enHighlights: annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "en"),
-            zhHighlights: annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "zh"),
+            enHighlights: sliceEnHighlights,
+            zhHighlights: sliceZhHighlights,
             onWordTap: { word in
                 lookupTerm = DictionaryTerm(term: word)
             },
@@ -475,20 +489,24 @@ struct JSONReaderView: View {
                 startSpeech(fromBlockId: block.id)
             },
             onCreateHighlight: { lang, range, quote, color in
+                let offset = lang == "en" ? enUTF16Offset : zhUTF16Offset
+                let adjustedRange = NSRange(location: range.location + offset, length: range.length)
                 saveHighlight(
                     blockId: block.id,
                     language: lang,
-                    range: range,
+                    range: adjustedRange,
                     quote: quote,
                     color: color,
                     note: ""
                 )
             },
             onCreateNote: { lang, range, quote in
+                let offset = lang == "en" ? enUTF16Offset : zhUTF16Offset
+                let adjustedRange = NSRange(location: range.location + offset, length: range.length)
                 pendingNoteDraft = PendingNoteDraft(
                     blockId: block.id,
                     language: lang,
-                    range: range,
+                    range: adjustedRange,
                     quote: quote
                 )
             },
@@ -496,6 +514,34 @@ struct JSONReaderView: View {
                 editingHighlight = hl
             }
         )
+    }
+
+    private func translateHighlights(_ items: [TextHighlight], offset: Int, sliceLen: Int) -> [TextHighlight] {
+        guard offset > 0 else { return items }
+        return items.compactMap { hl in
+            let localStart = hl.utf16Start - offset
+            let localEnd = localStart + hl.utf16Length
+            guard localEnd > 0 && localStart < sliceLen else { return nil }
+            let clampedStart = max(0, localStart)
+            let clampedLen = min(sliceLen, localEnd) - clampedStart
+            guard clampedLen > 0 else { return nil }
+            return TextHighlight(
+                id: hl.id,
+                bookId: hl.bookId,
+                chapterIndex: hl.chapterIndex,
+                chapterId: hl.chapterId,
+                chapterTitle: hl.chapterTitle,
+                blockId: hl.blockId,
+                language: hl.language,
+                utf16Start: clampedStart,
+                utf16Length: clampedLen,
+                color: hl.color,
+                quote: hl.quote,
+                note: hl.note,
+                createdAt: hl.createdAt,
+                updatedAt: hl.updatedAt
+            )
+        }
     }
 
     private func bottomUnifiedBar(book: StructuredBook, chapter: BookChapter) -> some View {

@@ -301,6 +301,9 @@ struct PDFReaderView: View {
         .onAppear {
             loadDocumentIfNeeded()
         }
+        .onDisappear {
+            progressStore.flush()
+        }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(settings: settings, showBilingualScale: false, showTapLookupToggle: false)
         }
@@ -481,7 +484,7 @@ struct PDFReaderView: View {
 
     private func saveProgress(pageIndex: Int, total: Int) {
         let frac = total > 0 ? Double(pageIndex + 1) / Double(total) : 0
-        progressStore.save(
+        progressStore.scheduleSave(
             ReadingProgress(
                 bookId: bookId,
                 format: .pdf,

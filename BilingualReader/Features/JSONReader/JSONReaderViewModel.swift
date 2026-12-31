@@ -15,6 +15,7 @@ final class JSONReaderViewModel {
     var currentChapterIndex: Int = 0
     var currentBlockId: String?
     var pendingScrollBlockId: String?
+    var pendingLandOnLastPage: Bool = false
     var scrollResetVersion: Int = 0
 
     private var saveTask: Task<Void, Never>?
@@ -76,13 +77,17 @@ final class JSONReaderViewModel {
         }
     }
 
-    func selectChapter(at index: Int, scrollTo blockId: String? = nil) {
+    func selectChapter(at index: Int, scrollTo blockId: String? = nil, landOnLastPage: Bool = false) {
         guard index >= 0 && index < chapters.count else { return }
         let isSameChapter = (index == currentChapterIndex)
         currentChapterIndex = index
+        pendingLandOnLastPage = landOnLastPage
 
         let firstBlockId = chapters[index].blocks.first?.id
-        if let blockId, blockId != firstBlockId {
+        if landOnLastPage {
+            currentBlockId = chapters[index].blocks.last?.id ?? firstBlockId
+            pendingScrollBlockId = nil
+        } else if let blockId, blockId != firstBlockId {
             currentBlockId = blockId
             pendingScrollBlockId = blockId
         } else {
@@ -93,12 +98,12 @@ final class JSONReaderViewModel {
                 scrollResetVersion += 1
             }
         }
-        scheduleSaveProgress()
+        persistProgress(debounced: true)
     }
 
-    func goToPreviousChapter() {
+    func goToPreviousChapter(landOnLastPage: Bool = false) {
         guard hasPreviousChapter else { return }
-        selectChapter(at: currentChapterIndex - 1)
+        selectChapter(at: currentChapterIndex - 1, landOnLastPage: landOnLastPage)
     }
 
     func goToNextChapter() {
@@ -109,7 +114,7 @@ final class JSONReaderViewModel {
     func recordVisibleBlock(_ blockId: String) {
         guard currentBlockId != blockId else { return }
         currentBlockId = blockId
-        scheduleSaveProgress()
+        persistProgress(debounced: true)
     }
 
     func footnote(for id: String) -> BookFootnote? {
@@ -117,8 +122,8 @@ final class JSONReaderViewModel {
     }
 
     func flushProgress() {
-        saveTask?.cancel()
-        persistProgressNow()
+        persistProgress(debounced: false)
+        progressStore.flush()
     }
 
     private func restoreProgress(for decoded: StructuredBook) {
@@ -149,16 +154,7 @@ final class JSONReaderViewModel {
         }
     }
 
-    private func scheduleSaveProgress() {
-        saveTask?.cancel()
-        saveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            guard !Task.isCancelled else { return }
-            self?.persistProgressNow()
-        }
-    }
-
-    private func persistProgressNow() {
+    private func persistProgress(debounced: Bool) {
         guard let chapter = currentChapter else { return }
         let inChapterFraction: Double
         if let blockId = currentBlockId,
@@ -179,6 +175,10 @@ final class JSONReaderViewModel {
             overallFraction: overallProgressFraction,
             lastReadAt: Date()
         )
-        progressStore.save(progress)
+        if debounced {
+            progressStore.scheduleSave(progress)
+        } else {
+            progressStore.save(progress)
+        }
     }
 }

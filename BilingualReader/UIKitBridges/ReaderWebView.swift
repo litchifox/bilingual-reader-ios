@@ -130,6 +130,11 @@ struct ReaderWebView: UIViewRepresentable {
                 } else if !didRestoreInitialScroll && parent.initialScrollFraction > 0.005 {
                     didRestoreInitialScroll = true
                     restoreScroll(fraction: parent.initialScrollFraction, in: webView)
+                } else {
+                    webView.evaluateJavaScript(
+                        "window.scrollTo(0, 0); if (typeof window.__reportPageInfo === 'function') { setTimeout(window.__reportPageInfo, 100); }",
+                        completionHandler: nil
+                    )
                 }
             }
         }
@@ -306,9 +311,17 @@ struct ReaderWebView: UIViewRepresentable {
             let clamped = max(0, min(1, fraction))
             let js = """
             setTimeout(function() {
-              var maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-              window.scrollTo(0, maxScroll * \(clamped));
-            }, 80);
+              if (window.__isPagedMode) {
+                var w = Math.max(1, window.innerWidth);
+                var total = Math.max(1, Math.round(document.documentElement.scrollWidth / w));
+                var targetPage = Math.min(total - 1, Math.max(0, Math.round((total - 1) * \(clamped))));
+                window.scrollTo(targetPage * w, 0);
+                if (typeof window.__reportPageInfo === 'function') { window.__reportPageInfo(); }
+              } else {
+                var maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+                window.scrollTo(0, maxScroll * \(clamped));
+              }
+            }, 140);
             """
             webView.evaluateJavaScript(js, completionHandler: nil)
         }

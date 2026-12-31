@@ -67,18 +67,19 @@ final class EPUBReaderViewModel {
         }
     }
 
-    func goToSpine(index: Int, fragment: String? = nil) {
+    func goToSpine(index: Int, fragment: String? = nil, initialFraction: Double = 0) {
         guard let pkg = package, index >= 0 && index < pkg.spine.count else { return }
         currentSpineIndex = index
         currentFragment = fragment
-        scrollFraction = 0
-        initialScrollFraction = 0
+        let clamped = max(0, min(1, initialFraction))
+        scrollFraction = clamped
+        initialScrollFraction = clamped
         saveProgress()
     }
 
-    func goToPrevious() {
+    func goToPrevious(landOnLastPage: Bool = false) {
         guard hasPrevious else { return }
-        goToSpine(index: currentSpineIndex - 1)
+        goToSpine(index: currentSpineIndex - 1, initialFraction: landOnLastPage ? 1.0 : 0.0)
     }
 
     func goToNext() {
@@ -97,6 +98,10 @@ final class EPUBReaderViewModel {
         saveProgress()
     }
 
+    func flushProgress() {
+        progressStore.flush()
+    }
+
     private func restoreProgress(for pkg: EPUBPackage) {
         if let saved = progressStore.progress(for: bookId, format: .epub) {
             currentSpineIndex = min(max(0, saved.chapterIndex), max(0, pkg.spine.count - 1))
@@ -110,7 +115,7 @@ final class EPUBReaderViewModel {
     }
 
     private func saveProgress() {
-        progressStore.save(
+        progressStore.scheduleSave(
             ReadingProgress(
                 bookId: bookId,
                 format: .epub,

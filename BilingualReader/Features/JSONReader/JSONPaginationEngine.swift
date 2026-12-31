@@ -1,15 +1,27 @@
 import Foundation
 import UIKit
 
+struct JSONPageItem: Identifiable, Equatable {
+    let id: String
+    let block: BookBlock
+    let isContinuation: Bool
+    let enUTF16Offset: Int
+    let zhUTF16Offset: Int
+}
+
 struct JSONChapterPage: Identifiable, Equatable {
     let index: Int
     let includesHeader: Bool
-    let blocks: [BookBlock]
+    let items: [JSONPageItem]
 
     var id: Int { index }
 
+    var blocks: [BookBlock] {
+        items.map(\.block)
+    }
+
     var firstBlockId: String? {
-        blocks.first?.id
+        items.first?.block.id
     }
 }
 
@@ -28,58 +40,204 @@ enum JSONPaginationEngine {
 
     static func paginate(chapter: BookChapter, spec: LayoutSpec) -> [JSONChapterPage] {
         guard !chapter.blocks.isEmpty else {
-            return [JSONChapterPage(index: 0, includesHeader: true, blocks: [])]
+            return [JSONChapterPage(index: 0, includesHeader: true, items: [])]
         }
 
         let horizontalPadding: CGFloat = 40 // 20pt leading + 20pt trailing
         let contentWidth = max(200, spec.viewportWidth - horizontalPadding)
-        let usableHeight = max(260, spec.viewportHeight - 28)
-
+        let usableHeight = max(260, spec.viewportHeight - 36)
         let headerHeight: CGFloat = spec.isFirstChapter ? 235 : 108
 
+        // Pre-split oversized paragraph blocks cleanly at sentence boundaries so each page fits naturally
+        var expandedItems: [(item: JSONPageItem, height: CGFloat)] = []
+        for block in chapter.blocks {
+            let fullHeight = estimateHeight(for: block, width: contentWidth, spec: spec)
+            if block.type == .paragraph && fullHeight > usableHeight * 0.94 {
+                let slices = splitLongParagraph(block: block, fullHeight: fullHeight, maxPageHeight: usableHeight * 0.88)
+                for slice in slices {
+                    let sliceH = estimateHeight(for: slice.block, width: contentWidth, spec: spec)
+                    expandedItems.append((slice, sliceH))
+                }
+            } else {
+                let item = JSONPageItem(
+                    id: block.id,
+                    block: block,
+                    isContinuation: false,
+                    enUTF16Offset: 0,
+                    zhUTF16Offset: 0
+                )
+                expandedItems.append((item, fullHeight))
+            }
+        }
+
         var pages: [JSONChapterPage] = []
-        var currentBlocks: [BookBlock] = []
+        var currentItems: [JSONPageItem] = []
         var currentHeight: CGFloat = headerHeight
         var includesHeader = true
 
-        for block in chapter.blocks {
-            let blockHeight = estimateHeight(for: block, width: contentWidth, spec: spec)
-
-            if !currentBlocks.isEmpty && (currentHeight + blockHeight > usableHeight) {
+        for (item, itemHeight) in expandedItems {
+            if !currentItems.isEmpty && (currentHeight + itemHeight > usableHeight) {
                 pages.append(
                     JSONChapterPage(
                         index: pages.count,
                         includesHeader: includesHeader,
-                        blocks: currentBlocks
+                        items: currentItems
                     )
                 )
-                currentBlocks = [block]
-                currentHeight = blockHeight
+                currentItems = [item]
+                currentHeight = itemHeight
                 includesHeader = false
             } else {
-                currentBlocks.append(block)
-                currentHeight += blockHeight
+                currentItems.append(item)
+                currentHeight += itemHeight
             }
         }
 
-        if !currentBlocks.isEmpty {
+        if !currentItems.isEmpty {
             pages.append(
                 JSONChapterPage(
                     index: pages.count,
                     includesHeader: includesHeader,
-                    blocks: currentBlocks
+                    items: currentItems
                 )
             )
         }
 
-        return pages.isEmpty ? [JSONChapterPage(index: 0, includesHeader: true, blocks: [])] : pages
+        return pages.isEmpty ? [JSONChapterPage(index: 0, includesHeader: true, items: [])] : pages
     }
 
     static func pageIndex(in pages: [JSONChapterPage], containing blockId: String?) -> Int {
         guard let blockId else { return 0 }
         return pages.firstIndex { page in
-            page.blocks.contains { $0.id == blockId }
+            page.items.contains { $0.block.id == blockId }
         } ?? 0
+    }
+
+    /// Splits a very long bilingual paragraph proportionally into N balanced slices at sentence boundaries.
+    static func splitLongParagraph(block: BookBlock, fullHeight: CGFloat, maxPageHeight: CGFloat) -> [JSONPageItem] {
+        let targetSlices = max(2, min(6, Int(ceil(fullHeight / max(180, maxPageHeight)))))
+        let enParts = splitTextIntoBalancedChunks(block.en, targetCount: targetSlices, isChinese: false)
+        let zhParts = splitTextIntoBalancedChunks(block.zh, targetCount: targetSlices, isChinese: true)
+
+        let sliceCount = max(enParts.count, zhParts.count)
+        guard sliceCount > 1 else {
+            return [JSONPageItem(id: block.id, block: block, isContinuation: false, enUTF16Offset: 0, zhUTF16Offset: 0)]
+        }
+
+        var result: [JSONPageItem] = []
+        for idx in 0..<sliceCount {
+            let enSlice = idx < enParts.count ? enParts[idx] : (text: "", utf16Offset: (block.en as NSString).length)
+            let zhSlice = idx < zhParts.count ? zhParts[idx] : (text: "", utf16Offset: (block.zh as NSString).length)
+            guard !enSlice.text.isEmpty || !zhSlice.text.isEmpty else { continue }
+
+            let subBlock = BookBlock(
+                id: block.id,
+                type: block.type,
+                en: enSlice.text,
+                zh: zhSlice.text,
+                footnotes: idx == sliceCount - 1 ? block.footnotes : [],
+                attribution: idx == sliceCount - 1 ? block.attribution : nil
+            )
+            result.append(
+                JSONPageItem(
+                    id: "\(block.id)#slice-\(idx)",
+                    block: subBlock,
+                    isContinuation: idx > 0,
+                    enUTF16Offset: enSlice.utf16Offset,
+                    zhUTF16Offset: zhSlice.utf16Offset
+                )
+            )
+        }
+        return result.isEmpty
+            ? [JSONPageItem(id: block.id, block: block, isContinuation: false, enUTF16Offset: 0, zhUTF16Offset: 0)]
+            : result
+    }
+
+    private static func splitTextIntoBalancedChunks(
+        _ text: String,
+        targetCount: Int,
+        isChinese: Bool
+    ) -> [(text: String, utf16Offset: Int)] {
+        guard !text.isEmpty, targetCount > 1 else {
+            return text.isEmpty ? [] : [(text, 0)]
+        }
+
+        let sentences = splitSentencesWithOffsets(text, isChinese: isChinese)
+        guard sentences.count > 1 else {
+            return [(text, 0)]
+        }
+
+        let totalChars = text.count
+        let targetChunkChars = max(1, totalChars / targetCount)
+
+        var chunks: [(text: String, utf16Offset: Int)] = []
+        var bucket: [(text: String, utf16Offset: Int)] = []
+        var bucketChars = 0
+
+        for (idx, sent) in sentences.enumerated() {
+            bucket.append(sent)
+            bucketChars += sent.text.count
+            let remainingSentences = sentences.count - 1 - idx
+            let remainingSlots = targetCount - chunks.count - 1
+
+            if remainingSlots > 0 && (bucketChars >= targetChunkChars || remainingSentences == remainingSlots) {
+                let merged = bucket.map(\.text).joined()
+                let trimmed = merged.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    chunks.append((trimmed, bucket[0].utf16Offset))
+                }
+                bucket = []
+                bucketChars = 0
+            }
+        }
+
+        if !bucket.isEmpty {
+            let merged = bucket.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            if !merged.isEmpty {
+                chunks.append((merged, bucket[0].utf16Offset))
+            }
+        }
+        return chunks
+    }
+
+    private static func splitSentencesWithOffsets(_ text: String, isChinese: Bool) -> [(text: String, utf16Offset: Int)] {
+        var result: [(String, Int)] = []
+        var start = text.startIndex
+        var cursor = text.startIndex
+        let terminators: Set<Character> = isChinese ? ["。", "！", "？", "；"] : [".", "!", "?", ";"]
+
+        while cursor < text.endIndex {
+            let ch = text[cursor]
+            let next = text.index(after: cursor)
+            var isBoundary = false
+            if terminators.contains(ch) {
+                if isChinese {
+                    isBoundary = true
+                } else if next == text.endIndex || text[next] == " " || text[next] == "\"" || text[next] == "\u{201D}" {
+                    isBoundary = true
+                }
+            }
+            if isBoundary {
+                var end = next
+                while end < text.endIndex && (text[end] == "\"" || text[end] == "\u{201D}" || text[end] == "”" || text[end] == " ") {
+                    end = text.index(after: end)
+                }
+                let slice = String(text[start..<end])
+                let offset = text.utf16.distance(from: text.utf16.startIndex, to: start.samePosition(in: text.utf16) ?? text.utf16.startIndex)
+                result.append((slice, offset))
+                start = end
+                cursor = end
+            } else {
+                cursor = next
+            }
+        }
+
+        if start < text.endIndex {
+            let slice = String(text[start..<text.endIndex])
+            let offset = text.utf16.distance(from: text.utf16.startIndex, to: start.samePosition(in: text.utf16) ?? text.utf16.startIndex)
+            result.append((slice, offset))
+        }
+        return result
     }
 
     private static func estimateHeight(for block: BookBlock, width: CGFloat, spec: LayoutSpec) -> CGFloat {

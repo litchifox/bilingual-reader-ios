@@ -123,6 +123,9 @@ struct MarkdownReaderView: View {
         .task {
             await loadMarkdown()
         }
+        .onDisappear {
+            progressStore.flush()
+        }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(settings: settings)
         }
@@ -513,7 +516,7 @@ struct MarkdownReaderView: View {
         guard totalNodes > 0,
               let idx = nodes.firstIndex(where: { $0.id == nodeId }) else { return }
         let frac = Double(idx + 1) / Double(totalNodes)
-        progressStore.save(
+        progressStore.scheduleSave(
             ReadingProgress(
                 bookId: bookId,
                 format: .markdown,

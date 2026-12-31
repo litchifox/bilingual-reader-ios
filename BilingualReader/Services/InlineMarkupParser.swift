@@ -19,6 +19,7 @@ enum InlineMarkupParser {
         case text(String)
         case italic(String)
         case bold(String)
+        case code(String)
         case footnoteRef(id: String, label: String)
     }
 
@@ -50,6 +51,21 @@ enum InlineMarkupParser {
                         footnoteCounter += 1
                         let shortNum = extractFootnoteLabel(from: fnId, fallback: footnoteCounter)
                         tokens.append(.footnoteRef(id: fnId, label: shortNum))
+                        index = input.index(after: close)
+                        continue
+                    }
+                }
+            }
+
+            // Inline code: `code`
+            if input[index] == "`" {
+                let contentStart = input.index(after: index)
+                if contentStart < input.endIndex,
+                   let close = input[contentStart...].firstIndex(of: "`") {
+                    let content = String(input[contentStart..<close])
+                    if !content.isEmpty && !content.contains("\n") {
+                        flushBuffer()
+                        tokens.append(.code(content))
                         index = input.index(after: close)
                         continue
                     }
@@ -129,6 +145,12 @@ enum InlineMarkupParser {
                 var attrs = baseAttributes
                 attrs[.font] = defaultItalic ? style.boldItalicFont : style.boldFont
                 result.append(NSAttributedString(string: str, attributes: attrs))
+            case .code(let str):
+                var attrs = baseAttributes
+                let codeSize = max(11, style.baseFont.pointSize * 0.88)
+                attrs[.font] = UIFont.monospacedSystemFont(ofSize: codeSize, weight: .regular)
+                attrs[.backgroundColor] = style.accentColor.withAlphaComponent(0.10)
+                result.append(NSAttributedString(string: " \(str) ", attributes: attrs))
             case .footnoteRef(let id, let label):
                 let badgeSize = max(10, style.baseFont.pointSize * 0.68)
                 let badgeFont = UIFont.systemFont(ofSize: badgeSize, weight: .semibold)

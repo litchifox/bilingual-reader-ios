@@ -123,6 +123,9 @@ struct AsciiDocReaderView: View {
         .task {
             await loadAsciiDoc()
         }
+        .onDisappear {
+            progressStore.flush()
+        }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(settings: settings, showPageTurnToggle: false)
         }
@@ -289,38 +292,192 @@ struct AsciiDocReaderView: View {
         case .verse(let text, let attribution):
             englishBox(text: text, defaultItalic: true, attribution: attribution, doc: doc)
 
-        case .listItem(let text):
+        case .listItem(let text, let indent):
             HStack(alignment: .top, spacing: 8) {
-                Text("•").font(.body.bold()).foregroundStyle(palette.accentColor)
-                Text(text)
-                    .font(.system(size: settings.chineseFontSize * 0.94))
-                    .foregroundStyle(palette.fgColor)
+                Text(indent == 0 ? "•" : "◦")
+                    .font(.body.bold())
+                    .foregroundStyle(palette.accentColor)
+                renderedInlineChinese(text: text, doc: doc, sizeScale: 0.95)
+            }
+            .padding(.leading, CGFloat(min(indent, 3) * 16))
+
+        case .orderedListItem(let marker, let text, let indent):
+            HStack(alignment: .top, spacing: 8) {
+                Text(marker)
+                    .font(.system(size: settings.chineseFontSize * 0.92, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(palette.accentColor)
+                    .frame(minWidth: 22, alignment: .trailing)
+                renderedInlineChinese(text: text, doc: doc, sizeScale: 0.95)
+            }
+            .padding(.leading, CGFloat(min(indent, 3) * 16))
+
+        case .codeBlock(let language, let title, let code):
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(title ?? (language?.uppercased() ?? "CODE"))
+                        .font(.caption.weight(.semibold).monospaced())
+                        .foregroundStyle(palette.mutedColor)
+                        .lineLimit(1)
+                    Spacer()
+                    if let language, title != nil {
+                        Text(language.uppercased())
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(palette.mutedColor)
+                    }
+                    Button {
+                        UIPasteboard.general.string = code
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.caption)
+                            .foregroundStyle(palette.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(palette.borderColor.opacity(0.45))
+
+                ScrollView(.horizontal, showsIndicators: true) {
+                    Text(code)
+                        .font(.system(size: max(12, settings.baseFontSize - 3.5), design: .monospaced))
+                        .foregroundStyle(palette.fgColor)
+                        .textSelection(.enabled)
+                        .padding(12)
+                }
+            }
+            .background(palette.codeBgColor)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.borderColor, lineWidth: 1))
+
+        case .table(let headers, let rows, let title):
+            VStack(alignment: .leading, spacing: 6) {
+                if let title, !title.isEmpty {
+                    Text(title)
+                        .font(.caption.bold())
+                        .foregroundStyle(palette.mutedColor)
+                }
+                ScrollView(.horizontal, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !headers.isEmpty {
+                            HStack(alignment: .top, spacing: 0) {
+                                ForEach(Array(headers.enumerated()), id: \.offset) { _, cell in
+                                    Text(cell)
+                                        .font(.system(size: max(13, settings.chineseFontSize * 0.85), weight: .semibold))
+                                        .foregroundStyle(palette.fgColor)
+                                        .frame(width: 170, alignment: .leading)
+                                        .padding(8)
+                                }
+                            }
+                            .background(palette.secondaryBgColor)
+                            Divider().overlay(palette.borderColor)
+                        }
+                        ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
+                            HStack(alignment: .top, spacing: 0) {
+                                ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                                    Text(cell)
+                                        .font(.system(size: max(13, settings.chineseFontSize * 0.84)))
+                                        .foregroundStyle(palette.fgColor)
+                                        .frame(width: 170, alignment: .leading)
+                                        .padding(8)
+                                }
+                            }
+                            .background(rowIdx.isMultiple(of: 2) ? Color.clear : palette.secondaryBgColor.opacity(0.45))
+                            if rowIdx + 1 < rows.count {
+                                Divider().overlay(palette.borderColor.opacity(0.6))
+                            }
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.borderColor, lineWidth: 1))
             }
 
-        case .paragraph(let text):
-            let fontSize = settings.chineseFontSize
-            let lineSpacing = max(3, fontSize * CGFloat(settings.lineSpacingMultiplier - 1.0) * 0.78)
-            let style = InlineMarkupParser.StyleConfig(
-                baseFont: settings.fontFamily.chineseFont(size: fontSize),
-                italicFont: settings.fontFamily.chineseFont(size: fontSize, italic: true),
-                boldFont: settings.fontFamily.chineseFont(size: fontSize, bold: true),
-                boldItalicFont: settings.fontFamily.chineseFont(size: fontSize, italic: true, bold: true),
-                textColor: palette.textPrimary,
-                accentColor: palette.accent,
-                lineSpacing: lineSpacing,
-                alignment: .natural
-            )
-            let attr = InlineMarkupParser.buildAttributedString(from: text, style: style)
-            InteractiveTextView(
-                attributedText: attr,
-                highlightColor: palette.highlight,
-                tapLookupEnabled: settings.tapWordLookupEnabled,
-                onWordTap: { word in lookupTerm = DictionaryTerm(term: word) },
-                onFootnoteTap: { fnId in openFootnote(fnId, in: doc) },
-                onBackgroundTap: {
-                    withAnimation(.easeInOut(duration: 0.2)) { chromeVisible.toggle() }
+        case .admonition(let kind, let title, let text):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: admonitionIcon(for: kind))
+                        .font(.caption.bold())
+                        .foregroundStyle(admonitionColor(for: kind))
+                    Text(title?.isEmpty == false ? "\(kind) · \(title!)" : kind)
+                        .font(.caption.bold())
+                        .foregroundStyle(admonitionColor(for: kind))
                 }
-            )
+                renderedInlineChinese(text: text, doc: doc, sizeScale: 0.94)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(admonitionColor(for: kind).opacity(0.09))
+            .overlay(alignment: .leading) {
+                Rectangle().fill(admonitionColor(for: kind)).frame(width: 3.5)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+
+        case .image(let path, let alt):
+            HStack(spacing: 10) {
+                Image(systemName: "photo")
+                    .font(.title3)
+                    .foregroundStyle(palette.mutedColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(alt.isEmpty ? "插图" : alt)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(palette.fgColor)
+                    Text(path)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(palette.mutedColor)
+                        .lineLimit(1)
+                }
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.secondaryBgColor, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.borderColor, lineWidth: 1))
+
+        case .paragraph(let text):
+            renderedInlineChinese(text: text, doc: doc, sizeScale: 1.0)
+        }
+    }
+
+    private func renderedInlineChinese(text: String, doc: ParsedAsciiDocDocument, sizeScale: CGFloat) -> some View {
+        let fontSize = settings.chineseFontSize * sizeScale
+        let lineSpacing = max(3, fontSize * CGFloat(settings.lineSpacingMultiplier - 1.0) * 0.78)
+        let style = InlineMarkupParser.StyleConfig(
+            baseFont: settings.fontFamily.chineseFont(size: fontSize),
+            italicFont: settings.fontFamily.chineseFont(size: fontSize, italic: true),
+            boldFont: settings.fontFamily.chineseFont(size: fontSize, bold: true),
+            boldItalicFont: settings.fontFamily.chineseFont(size: fontSize, italic: true, bold: true),
+            textColor: palette.textPrimary,
+            accentColor: palette.accent,
+            lineSpacing: lineSpacing,
+            alignment: .natural
+        )
+        let attr = InlineMarkupParser.buildAttributedString(from: text, style: style)
+        return InteractiveTextView(
+            attributedText: attr,
+            highlightColor: palette.highlight,
+            tapLookupEnabled: settings.tapWordLookupEnabled,
+            onWordTap: { word in lookupTerm = DictionaryTerm(term: word) },
+            onFootnoteTap: { fnId in openFootnote(fnId, in: doc) },
+            onBackgroundTap: {
+                withAnimation(.easeInOut(duration: 0.2)) { chromeVisible.toggle() }
+            }
+        )
+    }
+
+    private func admonitionIcon(for kind: String) -> String {
+        switch kind.uppercased() {
+        case "TIP": return "lightbulb.fill"
+        case "WARNING", "CAUTION": return "exclamationmark.triangle.fill"
+        case "IMPORTANT": return "exclamationmark.circle.fill"
+        default: return "info.circle.fill"
+        }
+    }
+
+    private func admonitionColor(for kind: String) -> Color {
+        switch kind.uppercased() {
+        case "TIP": return .green
+        case "WARNING", "CAUTION": return .orange
+        case "IMPORTANT": return .red
+        default: return palette.accentColor
         }
     }
 
@@ -441,12 +598,12 @@ struct AsciiDocReaderView: View {
             return true
         case .en:
             switch node.kind {
-            case .quote, .verse, .heading, .horizontalRule: return true
-            case .paragraph, .listItem: return false
+            case .quote, .verse, .heading, .horizontalRule, .codeBlock, .table, .image: return true
+            case .paragraph, .listItem, .orderedListItem, .admonition: return false
             }
         case .zh:
             switch node.kind {
-            case .paragraph, .heading, .horizontalRule, .listItem: return true
+            case .paragraph, .heading, .horizontalRule, .listItem, .orderedListItem, .codeBlock, .table, .admonition, .image: return true
             case .quote, .verse: return false
             }
         }
@@ -483,9 +640,9 @@ struct AsciiDocReaderView: View {
                 return SpeakableBlock(id: node.id, en: "", zh: text)
             case .quote(let text), .verse(let text, _):
                 return SpeakableBlock(id: node.id, en: text, zh: "")
-            case .paragraph(let text), .listItem(let text):
+            case .paragraph(let text), .listItem(let text, _), .orderedListItem(_, let text, _), .admonition(_, _, let text):
                 return SpeakableBlock(id: node.id, en: "", zh: text)
-            case .horizontalRule:
+            case .horizontalRule, .codeBlock, .table, .image:
                 return nil
             }
         }
@@ -523,7 +680,7 @@ struct AsciiDocReaderView: View {
         guard totalNodes > 0,
               let idx = nodes.firstIndex(where: { $0.id == nodeId }) else { return }
         let frac = Double(idx + 1) / Double(totalNodes)
-        progressStore.save(
+        progressStore.scheduleSave(
             ReadingProgress(
                 bookId: bookId,
                 format: .asciidoc,

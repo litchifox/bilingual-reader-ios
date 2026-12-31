@@ -12,13 +12,19 @@ struct LastOpenedSession: Codable, Equatable, Sendable {
 final class ProgressStore {
     private let fileURL: URL
     private let lastSessionURL: URL
+    private let debounceNanoseconds: UInt64
+
     private(set) var items: [String: ReadingProgress] = [:]
     private(set) var lastOpenedSession: LastOpenedSession?
 
-    init(directory: URL? = nil) {
+    private var pendingPersistTask: Task<Void, Never>?
+    private var hasDirtyState = false
+
+    init(directory: URL? = nil, debounceNanoseconds: UInt64 = 350_000_000) {
         let baseDir = directory ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         self.fileURL = baseDir.appendingPathComponent("reading-progress.json")
         self.lastSessionURL = baseDir.appendingPathComponent("last-opened-session.json")
+        self.debounceNanoseconds = debounceNanoseconds
         load()
     }
 
@@ -41,6 +47,27 @@ final class ProgressStore {
         persistLastSession()
     }
 
+    /// Updates in-memory progress immediately and schedules a coalesced disk write to minimize I/O during scrolling.
+    func scheduleSave(_ progress: ReadingProgress) {
+        items[key(bookId: progress.bookId, format: progress.format)] = progress
+        lastOpenedSession = LastOpenedSession(
+            bookId: progress.bookId,
+            format: progress.format,
+            openedAt: progress.lastReadAt
+        )
+        hasDirtyState = true
+        pendingPersistTask?.cancel()
+        let delay = debounceNanoseconds
+        pendingPersistTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: delay)
+            }
+            guard !Task.isCancelled else { return }
+            self?.flush()
+        }
+    }
+
+    /// Immediately updates and writes progress to disk.
     func save(_ progress: ReadingProgress) {
         items[key(bookId: progress.bookId, format: progress.format)] = progress
         lastOpenedSession = LastOpenedSession(
@@ -48,6 +75,19 @@ final class ProgressStore {
             format: progress.format,
             openedAt: progress.lastReadAt
         )
+        pendingPersistTask?.cancel()
+        pendingPersistTask = nil
+        hasDirtyState = false
+        persist()
+        persistLastSession()
+    }
+
+    /// Flushes any pending debounced progress writes to disk immediately (e.g., on view disappear or app background).
+    func flush() {
+        pendingPersistTask?.cancel()
+        pendingPersistTask = nil
+        guard hasDirtyState else { return }
+        hasDirtyState = false
         persist()
         persistLastSession()
     }
@@ -61,6 +101,9 @@ final class ProgressStore {
             lastOpenedSession = nil
             try? FileManager.default.removeItem(at: lastSessionURL)
         }
+        pendingPersistTask?.cancel()
+        pendingPersistTask = nil
+        hasDirtyState = false
         persist()
     }
 

@@ -8,6 +8,7 @@ final class LibraryStore {
     private static let catalogFileName = "library-catalog.json"
     private static let repoConfigKey = "com.litchifox.bilingualreader.github.config.v1"
     private static let etagKey = "com.litchifox.bilingualreader.github.etag.v1"
+    private static let keychainTokenAccount = "github.personal_access_token"
 
     private let documentsDir: URL
     private let libraryDir: URL
@@ -23,7 +24,11 @@ final class LibraryStore {
 
     var repoConfig: GitHubRepoConfig {
         didSet {
-            if let data = try? JSONEncoder().encode(repoConfig) {
+            // Store token exclusively in Keychain; never persist plaintext token in UserDefaults
+            KeychainStore.save(repoConfig.token, account: Self.keychainTokenAccount)
+            var sanitized = repoConfig
+            sanitized.token = ""
+            if let data = try? JSONEncoder().encode(sanitized) {
                 defaults.set(data, forKey: Self.repoConfigKey)
             }
             defaults.removeObject(forKey: Self.etagKey)
@@ -41,12 +46,23 @@ final class LibraryStore {
         self.defaults = defaults
         self.githubService = githubService
 
+        var loadedConfig = GitHubRepoConfig()
         if let data = defaults.data(forKey: Self.repoConfigKey),
            let decoded = try? JSONDecoder().decode(GitHubRepoConfig.self, from: data) {
-            self.repoConfig = decoded
-        } else {
-            self.repoConfig = GitHubRepoConfig()
+            loadedConfig = decoded
+            // One-time migration: move any legacy plaintext UserDefaults token into Keychain
+            let legacyToken = decoded.token.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !legacyToken.isEmpty {
+                KeychainStore.save(legacyToken, account: Self.keychainTokenAccount)
+                var scrubbed = decoded
+                scrubbed.token = ""
+                if let cleanData = try? JSONEncoder().encode(scrubbed) {
+                    defaults.set(cleanData, forKey: Self.repoConfigKey)
+                }
+            }
         }
+        loadedConfig.token = KeychainStore.read(account: Self.keychainTokenAccount) ?? ""
+        self.repoConfig = loadedConfig
 
         try? FileManager.default.createDirectory(at: libraryDir, withIntermediateDirectories: true)
         loadCatalog()

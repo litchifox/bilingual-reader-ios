@@ -120,6 +120,9 @@ struct HTMLReaderView: View {
                 scrollFraction = saved.scrollFraction
             }
         }
+        .onDisappear {
+            progressStore.flush()
+        }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(settings: settings, showBilingualScale: false, showTapLookupToggle: false)
         }
@@ -161,7 +164,7 @@ struct HTMLReaderView: View {
     }
 
     private func saveProgress(fraction: Double) {
-        progressStore.save(
+        progressStore.scheduleSave(
             ReadingProgress(
                 bookId: bookId,
                 format: .html,

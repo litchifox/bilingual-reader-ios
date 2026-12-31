@@ -92,6 +92,9 @@ struct EPUBReaderView: View {
                         }
                     }
                 )
+                .onChange(of: viewModel.currentSpineIndex) { _, _ in
+                    epubPageCurrent = 0
+                }
                 .ignoresSafeArea(edges: .bottom)
             }
         }

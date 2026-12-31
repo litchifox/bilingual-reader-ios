@@ -15,6 +15,7 @@ final class JSONReaderViewModel {
     var currentChapterIndex: Int = 0
     var currentBlockId: String?
     var pendingScrollBlockId: String?
+    var scrollResetVersion: Int = 0
 
     private var saveTask: Task<Void, Never>?
 
@@ -77,10 +78,21 @@ final class JSONReaderViewModel {
 
     func selectChapter(at index: Int, scrollTo blockId: String? = nil) {
         guard index >= 0 && index < chapters.count else { return }
+        let isSameChapter = (index == currentChapterIndex)
         currentChapterIndex = index
-        let targetBlock = blockId ?? chapters[index].blocks.first?.id
-        currentBlockId = targetBlock
-        pendingScrollBlockId = targetBlock
+
+        let firstBlockId = chapters[index].blocks.first?.id
+        if let blockId, blockId != firstBlockId {
+            currentBlockId = blockId
+            pendingScrollBlockId = blockId
+        } else {
+            currentBlockId = firstBlockId
+            // Nil means start at true top (y = 0) showing the chapter header & top scrollbar
+            pendingScrollBlockId = nil
+            if isSameChapter {
+                scrollResetVersion += 1
+            }
+        }
         scheduleSaveProgress()
     }
 
@@ -120,16 +132,20 @@ final class JSONReaderViewModel {
             } else {
                 currentChapterIndex = min(max(0, saved.chapterIndex), sorted.count - 1)
             }
+            let firstBlockId = sorted[currentChapterIndex].blocks.first?.id
             if let bId = saved.blockId,
                sorted[currentChapterIndex].blocks.contains(where: { $0.id == bId }) {
                 currentBlockId = bId
-                pendingScrollBlockId = bId
+                // Only scroll down if user was past the first block; otherwise stay cleanly at chapter top
+                pendingScrollBlockId = (bId == firstBlockId) ? nil : bId
             } else {
-                currentBlockId = sorted[currentChapterIndex].blocks.first?.id
+                currentBlockId = firstBlockId
+                pendingScrollBlockId = nil
             }
         } else {
             currentChapterIndex = 0
             currentBlockId = sorted.first?.blocks.first?.id
+            pendingScrollBlockId = nil
         }
     }
 

@@ -77,6 +77,11 @@ struct JSONReaderView: View {
                         scrollReaderContent(book: book, chapter: chapter)
                     }
                 }
+                .onChange(of: viewModel.currentChapterIndex) { _, _ in
+                    if speechManager.isActive {
+                        startSpeech(fromBlockId: nil)
+                    }
+                }
                 .safeAreaInset(edge: .bottom) {
                     VStack(spacing: 0) {
                         if speechManager.isActive {
@@ -158,9 +163,6 @@ struct JSONReaderView: View {
         .preferredColorScheme(settings.theme.colorScheme)
         .task {
             await viewModel.loadBook()
-            if let initial = viewModel.currentBlockId {
-                scrolledBlockId = initial
-            }
         }
         .onDisappear {
             viewModel.flushProgress()
@@ -263,22 +265,27 @@ struct JSONReaderView: View {
             }
             .scrollPosition(id: $scrolledBlockId, anchor: .top)
             .onChange(of: scrolledBlockId) { _, topId in
-                guard let topId,
-                      chapter.blocks.contains(where: { $0.id == topId }) else { return }
+                guard let topId else { return }
+                if topId == "chapter-top-\(chapter.id)", let firstId = chapter.blocks.first?.id {
+                    viewModel.recordVisibleBlock(firstId)
+                    return
+                }
+                guard chapter.blocks.contains(where: { $0.id == topId }) else { return }
                 viewModel.recordVisibleBlock(topId)
             }
             .onChange(of: viewModel.pendingScrollBlockId) { _, targetId in
-                guard let targetId else { return }
+                guard let targetId,
+                      chapter.blocks.contains(where: { $0.id == targetId }) else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         proxy.scrollTo(targetId, anchor: .top)
                     }
-                    scrolledBlockId = targetId
                     viewModel.pendingScrollBlockId = nil
                 }
             }
             .onChange(of: settings.readingMode) { _, _ in
-                if let anchorId = viewModel.currentBlockId {
+                if let anchorId = viewModel.currentBlockId,
+                   anchorId != chapter.blocks.first?.id {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                         proxy.scrollTo(anchorId, anchor: .top)
                     }
@@ -291,22 +298,19 @@ struct JSONReaderView: View {
                     proxy.scrollTo(spokenBlockId, anchor: .center)
                 }
             }
-            .onChange(of: viewModel.currentChapterIndex) { _, _ in
-                if speechManager.isActive {
-                    startSpeech(fromBlockId: nil)
-                }
-            }
             .onAppear {
-                let targetId = viewModel.pendingScrollBlockId ?? viewModel.currentBlockId
-                if let targetId {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                scrolledBlockId = nil
+                if let targetId = viewModel.pendingScrollBlockId,
+                   chapter.blocks.contains(where: { $0.id == targetId }) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
                         proxy.scrollTo(targetId, anchor: .top)
-                        scrolledBlockId = targetId
                         viewModel.pendingScrollBlockId = nil
                     }
                 }
             }
         }
+        // Recreate ScrollView cleanly on every chapter switch so UIScrollView contentOffset & scrollbar reset to y = 0
+        .id("\(chapter.id)-\(viewModel.scrollResetVersion)")
     }
 
     // MARK: - Kindle-Style Paged Mode
@@ -340,6 +344,7 @@ struct JSONReaderView: View {
                             .frame(minHeight: geo.size.height - 8, alignment: .topLeading)
                         }
                         .tag(page.index)
+                        .id("\(chapter.id)-page-\(page.index)")
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
@@ -368,9 +373,6 @@ struct JSONReaderView: View {
             .onChange(of: chapter.id) { _, _ in
                 repaginate(chapter: chapter, size: geo.size, anchorBlockId: viewModel.pendingScrollBlockId ?? viewModel.currentBlockId)
                 viewModel.pendingScrollBlockId = nil
-                if speechManager.isActive {
-                    startSpeech(fromBlockId: nil)
-                }
             }
             .onChange(of: paginationSignature) { _, _ in
                 repaginate(chapter: chapter, size: geo.size, anchorBlockId: viewModel.currentBlockId)

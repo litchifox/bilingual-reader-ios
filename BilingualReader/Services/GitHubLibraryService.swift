@@ -186,6 +186,14 @@ final class GitHubLibraryService: Sendable {
                 if existing == nil || lowerName.contains("bilingual") {
                     buckets[slug, default: [:]][.markdown] = RemoteFileEntry(format: .markdown, path: entry.path, sha: entry.sha)
                 }
+                continue
+            }
+
+            // 5. <slug>/source/*.pdf or <slug>/dist/*.pdf (discovered on-demand; never auto-downloaded during sync)
+            if parts.count == 3 && (parts[1] == "source" || parts[1] == "dist") && lowerName.hasSuffix(".pdf") {
+                if buckets[slug, default: [:]][.pdf] == nil || parts[1] == "dist" {
+                    buckets[slug, default: [:]][.pdf] = RemoteFileEntry(format: .pdf, path: entry.path, sha: entry.sha)
+                }
             }
         }
 

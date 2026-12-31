@@ -6,17 +6,22 @@ struct HTMLReaderView: View {
     let fileURL: URL
     @Bindable var settings: ReaderSettings
     let progressStore: ProgressStore
+    @Bindable var annotationStore: AnnotationStore
 
     @State private var tocEntries: [HTMLTOCEntry] = []
     @State private var showTOC = false
+    @State private var showAnnotations = false
     @State private var showSettings = false
     @State private var pendingAnchorId: String?
     @State private var scrollFraction: Double = 0
     @State private var initialScrollFraction: Double = 0
+    @State private var chromeVisible: Bool = true
+
+    private var palette: ThemePalette { settings.palette }
 
     var body: some View {
         ZStack {
-            settings.palette.bgColor.ignoresSafeArea()
+            palette.bgColor.ignoresSafeArea()
 
             ReaderWebView(
                 payload: .precompiledHTML(fileURL: fileURL),
@@ -34,11 +39,18 @@ struct HTMLReaderView: View {
                 },
                 onTOCDiscovered: { items in
                     tocEntries = items
+                },
+                onCenterTap: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        chromeVisible.toggle()
+                    }
                 }
             )
             .ignoresSafeArea(edges: .bottom)
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(chromeVisible ? .visible : .hidden, for: .navigationBar)
+        .statusBarHidden(!chromeVisible)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("模式", selection: $settings.readingMode) {
@@ -47,36 +59,59 @@ struct HTMLReaderView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 170)
+                .frame(width: 156)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if !tocEntries.isEmpty {
-                    Button {
-                        showTOC = true
-                    } label: {
-                        Image(systemName: "list.bullet")
-                    }
-                }
                 Button {
-                    showSettings = true
+                    let pct = Int(round(scrollFraction * 100))
+                    annotationStore.toggleBookmark(
+                        bookId: bookId,
+                        format: .html,
+                        chapterIndex: pct,
+                        chapterId: nil,
+                        blockId: "pct-\(pct)",
+                        title: "\(title) · \(pct)%",
+                        snippet: "预编译 HTML 进度 \(pct)%"
+                    )
                 } label: {
-                    Image(systemName: "textformat.size")
+                    Image(systemName: "bookmark")
+                }
+                .accessibilityLabel("添加书签")
+
+                Menu {
+                    if !tocEntries.isEmpty {
+                        Button {
+                            showTOC = true
+                        } label: {
+                            Label("HTML 目录", systemImage: "list.bullet")
+                        }
+                    }
+                    Button {
+                        showAnnotations = true
+                    } label: {
+                        Label("书签与笔记", systemImage: "bookmark")
+                    }
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Label("排版与阅读设置", systemImage: "textformat.size")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
                 }
             }
         }
         .safeAreaInset(edge: .bottom) {
-            HStack {
-                Label("预编译 HTML", systemImage: "safari")
-                    .font(.caption2)
-                    .foregroundStyle(settings.palette.mutedColor)
-                Spacer()
-                Text("\(Int(round(scrollFraction * 100)))%")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(settings.palette.mutedColor)
+            if chromeVisible {
+                UnifiedReaderBottomBar(
+                    title: title,
+                    subtitle: "预编译 HTML · \(Int(round(scrollFraction * 100)))%",
+                    palette: palette,
+                    onTitleTap: {
+                        if !tocEntries.isEmpty { showTOC = true }
+                    }
+                )
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .background(.ultraThinMaterial)
         }
         .preferredColorScheme(settings.theme.colorScheme)
         .onAppear {
@@ -87,6 +122,18 @@ struct HTMLReaderView: View {
         }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(settings: settings, showBilingualScale: false, showTapLookupToggle: false)
+        }
+        .sheet(isPresented: $showAnnotations) {
+            AnnotationsSheetView(
+                bookId: bookId,
+                bookTitle: title,
+                format: .html,
+                annotationStore: annotationStore,
+                onJumpToBookmark: { bm in
+                    initialScrollFraction = Double(bm.chapterIndex) / 100.0
+                    scrollFraction = initialScrollFraction
+                }
+            )
         }
         .sheet(isPresented: $showTOC) {
             NavigationStack {

@@ -113,6 +113,7 @@ final class BilingualReaderTests: XCTestCase {
             .init(path: "the-conquest-of-happiness/dist/book.json", type: "blob", sha: "103"),
             .init(path: "the-conquest-of-happiness/dist/The-Conquest-of-Happiness-Bilingual.html", type: "blob", sha: "104"),
             .init(path: "the-conquest-of-happiness/dist/The-Conquest-of-Happiness-Bilingual.epub", type: "blob", sha: "105"),
+            .init(path: "the-conquest-of-happiness/source/2015.222834.The-Conquest.pdf", type: "blob", sha: "106"),
             .init(path: "meditations/dist/book.json", type: "blob", sha: "201"),
             .init(path: "meditations/Meditations-Bilingual.md", type: "blob", sha: "202")
         ]
@@ -124,8 +125,9 @@ final class BilingualReaderTests: XCTestCase {
         XCTAssertEqual(discovered[0].files[.markdown]?.path, "meditations/Meditations-Bilingual.md")
 
         XCTAssertEqual(discovered[1].slug, "the-conquest-of-happiness")
-        XCTAssertEqual(discovered[1].files.count, 4)
+        XCTAssertEqual(discovered[1].files.count, 5)
         XCTAssertEqual(discovered[1].files[.epub]?.sha, "105")
+        XCTAssertEqual(discovered[1].files[.pdf]?.sha, "106")
     }
 
     @MainActor
@@ -152,6 +154,53 @@ final class BilingualReaderTests: XCTestCase {
         XCTAssertEqual(restored?.chapterIndex, 3)
         XCTAssertEqual(restored?.blockId, "ch03-b005")
         XCTAssertEqual(restored?.percentText, "21%")
+        XCTAssertEqual(store2.lastOpenedSession?.bookId, "the-conquest-of-happiness")
+        XCTAssertEqual(store2.lastOpenedSession?.format, .json)
+    }
+
+    @MainActor
+    func testAnnotationStorePersistenceAndMarkdownExport() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("anno-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store1 = AnnotationStore(directory: tempDir)
+        let added = store1.toggleBookmark(
+            bookId: "the-conquest-of-happiness",
+            format: .json,
+            chapterIndex: 1,
+            chapterId: "01-what-makes-people-unhappy",
+            blockId: "ch01-b001",
+            title: "第一章：什么使人不幸福？",
+            snippet: "Animals are happy so long as they have health."
+        )
+        XCTAssertTrue(added)
+
+        let hl = store1.addHighlight(
+            bookId: "the-conquest-of-happiness",
+            chapterIndex: 1,
+            chapterId: "01-what-makes-people-unhappy",
+            chapterTitle: "第一章：什么使人不幸福？",
+            blockId: "ch01-b001",
+            language: "en",
+            range: NSRange(location: 0, length: 17),
+            color: .yellow,
+            quote: "Animals are happy",
+            note: "开篇点题"
+        )
+        XCTAssertEqual(store1.highlights(for: "the-conquest-of-happiness", blockId: "ch01-b001", language: "en").count, 1)
+
+        // Round-trip reload
+        let store2 = AnnotationStore(directory: tempDir)
+        XCTAssertEqual(store2.bookmarks(for: "the-conquest-of-happiness").count, 1)
+        XCTAssertEqual(store2.highlights(for: "the-conquest-of-happiness").count, 1)
+        XCTAssertEqual(store2.highlights(for: "the-conquest-of-happiness").first?.id, hl.id)
+
+        let md = store2.exportMarkdown(bookTitle: "幸福之路", bookId: "the-conquest-of-happiness")
+        XCTAssertTrue(md.contains("# 幸福之路"))
+        XCTAssertTrue(md.contains("Animals are happy"))
+        XCTAssertTrue(md.contains("开篇点题"))
+        XCTAssertTrue(md.contains("## 书签（1）"))
     }
 
     func testSpeechTextCleanerAndQueueBuilding() {

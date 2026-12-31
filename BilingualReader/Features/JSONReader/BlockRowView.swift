@@ -4,14 +4,20 @@ struct BlockRowView: View {
     let block: BookBlock
     let settings: ReaderSettings
     var activeSpeechLanguage: SpeechLanguage? = nil
+    var enHighlights: [TextHighlight] = []
+    var zhHighlights: [TextHighlight] = []
     let onWordTap: (String) -> Void
     let onFootnoteTap: (String) -> Void
     let onBackgroundTap: () -> Void
     var onSpeakFromHere: (() -> Void)? = nil
+    var onCreateHighlight: ((String, NSRange, String, HighlightColor) -> Void)? = nil
+    var onCreateNote: ((String, NSRange, String) -> Void)? = nil
+    var onTapHighlight: ((TextHighlight) -> Void)? = nil
 
     private var palette: ThemePalette { settings.palette }
     private var isSpeakingEn: Bool { activeSpeechLanguage == .en }
     private var isSpeakingZh: Bool { activeSpeechLanguage == .zh }
+    private var allBlockHighlights: [TextHighlight] { enHighlights + zhHighlights }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -28,8 +34,8 @@ struct BlockRowView: View {
                 paragraphView
             }
 
-            if !block.footnotes.isEmpty {
-                footnoteBadges
+            if !block.footnotes.isEmpty || !allBlockHighlights.isEmpty {
+                bottomPillsRow
             }
         }
         .padding(.vertical, activeSpeechLanguage != nil ? 6 : 0)
@@ -70,9 +76,17 @@ struct BlockRowView: View {
                     ),
                     highlightColor: palette.highlight,
                     tapLookupEnabled: settings.tapWordLookupEnabled,
+                    theme: settings.theme,
+                    highlights: enHighlights,
                     onWordTap: onWordTap,
                     onFootnoteTap: onFootnoteTap,
-                    onBackgroundTap: onBackgroundTap
+                    onBackgroundTap: onBackgroundTap,
+                    onCreateHighlight: { range, quote, color in
+                        onCreateHighlight?("en", range, quote, color)
+                    },
+                    onCreateNote: { range, quote in
+                        onCreateNote?("en", range, quote)
+                    }
                 )
             }
             if settings.readingMode != .en && !block.zh.isEmpty {
@@ -85,9 +99,17 @@ struct BlockRowView: View {
                     ),
                     highlightColor: palette.highlight,
                     tapLookupEnabled: settings.tapWordLookupEnabled,
+                    theme: settings.theme,
+                    highlights: zhHighlights,
                     onWordTap: onWordTap,
                     onFootnoteTap: onFootnoteTap,
-                    onBackgroundTap: onBackgroundTap
+                    onBackgroundTap: onBackgroundTap,
+                    onCreateHighlight: { range, quote, color in
+                        onCreateHighlight?("zh", range, quote, color)
+                    },
+                    onCreateNote: { range, quote in
+                        onCreateNote?("zh", range, quote)
+                    }
                 )
             }
         }
@@ -109,9 +131,17 @@ struct BlockRowView: View {
                         ),
                         highlightColor: palette.highlight,
                         tapLookupEnabled: settings.tapWordLookupEnabled,
+                        theme: settings.theme,
+                        highlights: enHighlights,
                         onWordTap: onWordTap,
                         onFootnoteTap: onFootnoteTap,
-                        onBackgroundTap: onBackgroundTap
+                        onBackgroundTap: onBackgroundTap,
+                        onCreateHighlight: { range, quote, color in
+                            onCreateHighlight?("en", range, quote, color)
+                        },
+                        onCreateNote: { range, quote in
+                            onCreateNote?("en", range, quote)
+                        }
                     )
                     if let attr = block.attribution, !attr.en.isEmpty {
                         Text("— \(attr.en)")
@@ -122,11 +152,11 @@ struct BlockRowView: View {
                 .padding(.vertical, 10)
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.secondaryBgColor)
+                .background(isSpeakingEn ? palette.accentColor.opacity(0.12) : palette.secondaryBgColor)
                 .overlay(alignment: .leading) {
                     Rectangle()
-                        .fill(palette.quoteBarColor)
-                        .frame(width: 3)
+                        .fill(isSpeakingEn ? palette.accentColor : palette.quoteBarColor)
+                        .frame(width: isSpeakingEn ? 4 : 3)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
@@ -142,9 +172,17 @@ struct BlockRowView: View {
                         ),
                         highlightColor: palette.highlight,
                         tapLookupEnabled: settings.tapWordLookupEnabled,
+                        theme: settings.theme,
+                        highlights: zhHighlights,
                         onWordTap: onWordTap,
                         onFootnoteTap: onFootnoteTap,
-                        onBackgroundTap: onBackgroundTap
+                        onBackgroundTap: onBackgroundTap,
+                        onCreateHighlight: { range, quote, color in
+                            onCreateHighlight?("zh", range, quote, color)
+                        },
+                        onCreateNote: { range, quote in
+                            onCreateNote?("zh", range, quote)
+                        }
                     )
                     if let attr = block.attribution, !attr.zh.isEmpty {
                         Text("—— \(attr.zh)")
@@ -153,6 +191,8 @@ struct BlockRowView: View {
                     }
                 }
                 .padding(.leading, 12)
+                .padding(isSpeakingZh ? 6 : 0)
+                .background(isSpeakingZh ? palette.accentColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 8))
             }
         }
     }
@@ -171,9 +211,17 @@ struct BlockRowView: View {
                     ),
                     highlightColor: palette.highlight,
                     tapLookupEnabled: settings.tapWordLookupEnabled,
+                    theme: settings.theme,
+                    highlights: enHighlights,
                     onWordTap: onWordTap,
                     onFootnoteTap: onFootnoteTap,
-                    onBackgroundTap: onBackgroundTap
+                    onBackgroundTap: onBackgroundTap,
+                    onCreateHighlight: { range, quote, color in
+                        onCreateHighlight?("en", range, quote, color)
+                    },
+                    onCreateNote: { range, quote in
+                        onCreateNote?("en", range, quote)
+                    }
                 )
 
                 if settings.readingMode == .bilingual {
@@ -205,9 +253,17 @@ struct BlockRowView: View {
                     ),
                     highlightColor: palette.highlight,
                     tapLookupEnabled: settings.tapWordLookupEnabled,
+                    theme: settings.theme,
+                    highlights: zhHighlights,
                     onWordTap: onWordTap,
                     onFootnoteTap: onFootnoteTap,
-                    onBackgroundTap: onBackgroundTap
+                    onBackgroundTap: onBackgroundTap,
+                    onCreateHighlight: { range, quote, color in
+                        onCreateHighlight?("zh", range, quote, color)
+                    },
+                    onCreateNote: { range, quote in
+                        onCreateNote?("zh", range, quote)
+                    }
                 )
                 .padding(isSpeakingZh ? 8 : 0)
                 .background(isSpeakingZh ? palette.accentColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 8))
@@ -215,20 +271,42 @@ struct BlockRowView: View {
         }
     }
 
-    private var footnoteBadges: some View {
-        HStack(spacing: 8) {
-            ForEach(block.footnotes, id: \.self) { fnId in
-                Button {
-                    onFootnoteTap(fnId)
-                } label: {
-                    Label("注 \(InlineMarkupParser.extractFootnoteLabel(from: fnId, fallback: 1))", systemImage: "text.quote")
-                        .font(.caption.weight(.medium))
+    private var bottomPillsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(block.footnotes, id: \.self) { fnId in
+                    Button {
+                        onFootnoteTap(fnId)
+                    } label: {
+                        Label("注 \(InlineMarkupParser.extractFootnoteLabel(from: fnId, fallback: 1))", systemImage: "text.quote")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(palette.accentColor.opacity(0.12), in: Capsule())
+                            .foregroundStyle(palette.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ForEach(allBlockHighlights) { hl in
+                    Button {
+                        onTapHighlight?(hl)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(hl.color.swatchColor)
+                                .frame(width: 7, height: 7)
+                            Text(hl.note.isEmpty ? "划线" : "笔记：\(hl.note)")
+                                .lineLimit(1)
+                        }
+                        .font(.caption)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(palette.accentColor.opacity(0.12), in: Capsule())
-                        .foregroundStyle(palette.accentColor)
+                        .background(hl.color.swatchColor.opacity(0.16), in: Capsule())
+                        .foregroundStyle(palette.fgColor)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.top, 2)

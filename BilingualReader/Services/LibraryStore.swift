@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PDFKit
 
 @MainActor
 @Observable
@@ -74,17 +75,58 @@ final class LibraryStore {
         return nil
     }
 
-    /// Ensures the requested format is available locally (downloading from GitHub on demand if needed).
-    func prepareLaunchTarget(for book: LibraryBook, format: BookFormat) async throws -> ReaderLaunchTarget {
-        if let localURL = localFileURL(for: book, format: format),
-           !(book.assets[format]?.hasUpdate ?? false) {
+    func isAvailableOffline(book: LibraryBook, format: BookFormat) -> Bool {
+        localFileURL(for: book, format: format) != nil
+    }
+
+    func hasAnyOfflineFormat(for book: LibraryBook) -> Bool {
+        book.availableFormats.contains { localFileURL(for: book, format: $0) != nil }
+    }
+
+    /// Offline-first launch: if a valid local cached/bundled file exists, ALWAYS open it immediately
+    /// (never fail opening when offline, even if a remote update is pending). If a remote update is
+    /// pending, refresh it silently in the background for next open.
+    func prepareLaunchTarget(for book: LibraryBook, format: BookFormat, forceRemoteUpdate: Bool = false) async throws -> ReaderLaunchTarget {
+        if let localURL = localFileURL(for: book, format: format) {
+            if forceRemoteUpdate,
+               let asset = book.assets[format],
+               let remotePath = asset.remoteRepoPath {
+                do {
+                    let updatedURL = try await downloadAndCacheAsset(
+                        bookId: book.id,
+                        slug: book.slug,
+                        format: format,
+                        remotePath: remotePath,
+                        remoteSHA: asset.remoteSHA
+                    )
+                    let updatedBook = books.first(where: { $0.id == book.id }) ?? book
+                    return ReaderLaunchTarget(book: updatedBook, format: format, fileURL: updatedURL)
+                } catch {
+                    // Offline fallback: always open the already-cached local copy!
+                    return ReaderLaunchTarget(book: book, format: format, fileURL: localURL)
+                }
+            }
+
+            // Trigger silent non-blocking background update if remote SHA changed
+            if let asset = book.assets[format],
+               asset.hasUpdate,
+               let remotePath = asset.remoteRepoPath {
+                Task { [weak self] in
+                    _ = try? await self?.downloadAndCacheAsset(
+                        bookId: book.id,
+                        slug: book.slug,
+                        format: format,
+                        remotePath: remotePath,
+                        remoteSHA: asset.remoteSHA
+                    )
+                }
+            }
+
             return ReaderLaunchTarget(book: book, format: format, fileURL: localURL)
         }
 
+        // Not yet downloaded locally: fetch on demand
         guard let asset = book.assets[format], let remotePath = asset.remoteRepoPath else {
-            if let fallbackURL = localFileURL(for: book, format: format) {
-                return ReaderLaunchTarget(book: book, format: format, fileURL: fallbackURL)
-            }
             throw NSError(domain: "LibraryStore", code: 404, userInfo: [NSLocalizedDescriptionKey: "找不到该格式的本地或远程文件"])
         }
 
@@ -101,6 +143,20 @@ final class LibraryStore {
         )
         let updatedBook = books.first(where: { $0.id == book.id }) ?? book
         return ReaderLaunchTarget(book: updatedBook, format: format, fileURL: savedURL)
+    }
+
+    func resolveOfflineTarget(bookId: String, format: BookFormat) -> ReaderLaunchTarget? {
+        guard let book = books.first(where: { $0.id == bookId }) else { return nil }
+        if let url = localFileURL(for: book, format: format) {
+            return ReaderLaunchTarget(book: book, format: format, fileURL: url)
+        }
+        // Fallback to any offline format available for the same book
+        for candidateFormat in book.availableFormats {
+            if let url = localFileURL(for: book, format: candidateFormat) {
+                return ReaderLaunchTarget(book: book, format: candidateFormat, fileURL: url)
+            }
+        }
+        return nil
     }
 
     // MARK: - GitHub Sync
@@ -197,9 +253,9 @@ final class LibraryStore {
                     books.insert(newBook, at: 0)
                     addedCount += 1
 
-                    // Automatically download primary format (book.json preferred) so metadata & offline reading work immediately
+                    // Automatically download primary format (book.json preferred; never auto-download large PDFs)
                     let primary = newBook.primaryFormat
-                    if let remoteFile = descriptor.files[primary] {
+                    if primary != .pdf, let remoteFile = descriptor.files[primary] {
                         _ = try? await downloadAndCacheAsset(
                             bookId: newBook.id,
                             slug: newBook.slug,
@@ -224,8 +280,9 @@ final class LibraryStore {
         }
     }
 
-    func downloadAllFormats(for book: LibraryBook) async {
+    func downloadAllFormats(for book: LibraryBook, includePDF: Bool = false) async {
         for (format, ref) in book.assets {
+            if format == .pdf && !includePDF { continue }
             guard let remotePath = ref.remoteRepoPath else { continue }
             if ref.isDownloaded && !ref.hasUpdate { continue }
             _ = try? await downloadAndCacheAsset(
@@ -279,7 +336,7 @@ final class LibraryStore {
             throw NSError(
                 domain: "LibraryStore",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "不支持的文件类型，请导入 .json / .md / .html / .epub"]
+                userInfo: [NSLocalizedDescriptionKey: "不支持的文件类型，请导入 .json / .md / .html / .epub / .pdf"]
             )
         }
 
@@ -403,6 +460,20 @@ final class LibraryStore {
                 } else if !rawTitle.isEmpty {
                     book.titleEn = rawTitle
                 }
+            }
+        case .pdf:
+            if let doc = PDFDocument(url: fileURL) {
+                if let attrs = doc.documentAttributes {
+                    if let title = attrs[PDFDocumentAttribute.titleAttribute] as? String,
+                       !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        book.titleEn = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    if let author = attrs[PDFDocumentAttribute.authorAttribute] as? String,
+                       !author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        book.authorEn = author.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                }
+                book.chapterCount = doc.pageCount
             }
         }
     }

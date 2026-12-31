@@ -5,6 +5,7 @@ struct LibraryView: View {
     @Bindable var libraryStore: LibraryStore
     @Bindable var settings: ReaderSettings
     @Bindable var progressStore: ProgressStore
+    @Bindable var annotationStore: AnnotationStore
 
     let onOpenTarget: (ReaderLaunchTarget) -> Void
 
@@ -13,21 +14,41 @@ struct LibraryView: View {
     @State private var alertMessage: String?
 
     private static let importContentTypes: [UTType] = {
-        var types: [UTType] = [.json, .html, .plainText]
+        var types: [UTType] = [.json, .html, .plainText, .pdf]
         if let epub = UTType(filenameExtension: "epub") { types.append(epub) }
         if let md = UTType(filenameExtension: "md") { types.append(md) }
         return types
     }()
 
+    private var continueReadingItem: (book: LibraryBook, format: BookFormat, progress: ReadingProgress?)? {
+        guard let session = progressStore.lastOpenedSession,
+              let book = libraryStore.books.first(where: { $0.id == session.bookId }),
+              libraryStore.resolveOfflineTarget(bookId: session.bookId, format: session.format) != nil else {
+            return nil
+        }
+        let prog = progressStore.progress(for: session.bookId, format: session.format)
+            ?? progressStore.latestProgress(for: session.bookId)
+        return (book, session.format, prog)
+    }
+
     var body: some View {
         List {
+            if let item = continueReadingItem {
+                continueReadingSection(book: item.book, format: item.format, progress: item.progress)
+            }
+
             syncBannerSection
 
             Section {
                 ForEach(libraryStore.books) { book in
                     BookCardRow(
                         book: book,
+                        isOfflineReady: libraryStore.hasAnyOfflineFormat(for: book),
+                        isFormatOffline: { format in
+                            libraryStore.isAvailableOffline(book: book, format: format)
+                        },
                         progress: progressStore.latestProgress(for: book.id),
+                        annotationCount: annotationStore.highlights(for: book.id).count + annotationStore.bookmarks(for: book.id).count,
                         downloadingBookKey: libraryStore.downloadingBookKey,
                         onOpenPrimary: {
                             openBook(book, format: book.primaryFormat)
@@ -40,9 +61,16 @@ struct LibraryView: View {
                     .contextMenu {
                         if book.assets.values.contains(where: { $0.remoteRepoPath != nil }) {
                             Button {
-                                Task { await libraryStore.downloadAllFormats(for: book) }
+                                Task { await libraryStore.downloadAllFormats(for: book, includePDF: false) }
                             } label: {
-                                Label("离线缓存全部格式", systemImage: "icloud.and.arrow.down")
+                                Label("离线缓存阅读格式（JSON/HTML/EPUB/MD）", systemImage: "icloud.and.arrow.down")
+                            }
+                        }
+                        if book.hasAnyUpdate {
+                            Button {
+                                openBook(book, format: book.primaryFormat, forceUpdate: true)
+                            } label: {
+                                Label("拉取远端最新版本并打开", systemImage: "arrow.triangle.2.circlepath")
                             }
                         }
                         Button {
@@ -72,7 +100,7 @@ struct LibraryView: View {
                 HStack {
                     Text("我的双语书架（\(libraryStore.books.count)）")
                     Spacer()
-                    Text("点击封面默认以 JSON 原生阅读")
+                    Text("已缓存书目始终支持离线阅读")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .textCase(nil)
@@ -110,7 +138,7 @@ struct LibraryView: View {
                 } label: {
                     Image(systemName: "gearshape")
                 }
-                .accessibilityLabel("GitHub 书库配置")
+                .accessibilityLabel("设置与 GitHub 书库")
             }
         }
         .fileImporter(
@@ -137,7 +165,7 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $showRepoSettings) {
-            GitHubRepoSettingsSheet(libraryStore: libraryStore)
+            GitHubRepoSettingsSheet(libraryStore: libraryStore, settings: settings)
         }
         .alert("提示", isPresented: Binding(
             get: { alertMessage != nil || libraryStore.errorMessage != nil },
@@ -146,6 +174,50 @@ struct LibraryView: View {
             Button("好", role: .cancel) {}
         } message: {
             Text(alertMessage ?? libraryStore.errorMessage ?? "")
+        }
+    }
+
+    private func continueReadingSection(book: LibraryBook, format: BookFormat, progress: ReadingProgress?) -> some View {
+        Section {
+            Button {
+                openBook(book, format: format)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "book.fill")
+                        .font(.title3)
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 9))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("继续阅读")
+                                .font(.caption2.bold())
+                                .foregroundStyle(Color.accentColor)
+                            Text("· \(format.label)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(book.displayTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if let progress {
+                            Text("已读 \(progress.percentText) · 上次阅读 \(progress.lastReadAt.formatted(date: .omitted, time: .shortened))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer()
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold())
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 2)
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -193,10 +265,14 @@ struct LibraryView: View {
         }
     }
 
-    private func openBook(_ book: LibraryBook, format: BookFormat) {
+    private func openBook(_ book: LibraryBook, format: BookFormat, forceUpdate: Bool = false) {
         Task {
             do {
-                let target = try await libraryStore.prepareLaunchTarget(for: book, format: format)
+                let target = try await libraryStore.prepareLaunchTarget(
+                    for: book,
+                    format: format,
+                    forceRemoteUpdate: forceUpdate
+                )
                 onOpenTarget(target)
             } catch {
                 alertMessage = error.localizedDescription
@@ -207,7 +283,10 @@ struct LibraryView: View {
 
 private struct BookCardRow: View {
     let book: LibraryBook
+    let isOfflineReady: Bool
+    let isFormatOffline: (BookFormat) -> Bool
     let progress: ReadingProgress?
+    let annotationCount: Int
     let downloadingBookKey: String?
     let onOpenPrimary: () -> Void
     let onOpenFormat: (BookFormat) -> Void
@@ -249,22 +328,29 @@ private struct BookCardRow: View {
                                 .lineLimit(1)
                         }
 
-                        HStack(spacing: 8) {
-                            HStack(spacing: 4) {
-                                Image(systemName: sourceIcon)
-                                Text(book.source.label)
+                        HStack(spacing: 6) {
+                            HStack(spacing: 3) {
+                                Image(systemName: isOfflineReady ? "checkmark.circle.fill" : sourceIcon)
+                                    .foregroundStyle(isOfflineReady ? .green : .secondary)
+                                Text(isOfflineReady ? "离线可用" : book.source.label)
                             }
                             .font(.caption2)
                             .foregroundStyle(.secondary)
 
                             if let chCount = book.chapterCount {
-                                Text("· \(chCount) 章")
+                                Text("· \(chCount) \(book.primaryFormat == .pdf ? "页" : "章")")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            if annotationCount > 0 {
+                                Text("· \(annotationCount) 条笔记")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
 
                             if let progress {
-                                Text("· 已读 \(progress.percentText)")
+                                Text("· \(progress.percentText)")
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(Color.accentColor)
                             }
@@ -288,7 +374,7 @@ private struct BookCardRow: View {
                     ForEach(book.availableFormats) { format in
                         let key = "\(book.id)::\(format.rawValue)"
                         let isDownloading = downloadingBookKey == key
-                        let isCached = book.source == .bundled || (book.assets[format]?.isDownloaded ?? false)
+                        let isCached = isFormatOffline(format)
                         let isPrimary = format == book.primaryFormat
 
                         Button {
@@ -369,6 +455,7 @@ private struct BookCardRow: View {
 
 private struct GitHubRepoSettingsSheet: View {
     @Bindable var libraryStore: LibraryStore
+    @Bindable var settings: ReaderSettings
     @Environment(\.dismiss) private var dismiss
 
     @State private var owner: String = ""
@@ -379,6 +466,10 @@ private struct GitHubRepoSettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("阅读体验") {
+                    Toggle("冷启动自动续读上次打开的书籍", isOn: $settings.autoResumeOnLaunch)
+                }
+
                 Section {
                     HStack {
                         Text("Owner")
@@ -404,7 +495,7 @@ private struct GitHubRepoSettingsSheet: View {
                 } header: {
                     Text("GitHub 书库仓库")
                 } footer: {
-                    Text("自动扫描仓库中每个 <book-slug>/dist/book.json、*.html、*.epub 与 *-Bilingual.md 文件；推送新书后点刷新即可同步阅读。")
+                    Text("自动扫描仓库中每个 <book-slug>/dist/book.json、*.html、*.epub、*-Bilingual.md 与 source/*.pdf（PDF 按需下载，不占用同步流量）。")
                 }
 
                 Section {
@@ -426,7 +517,7 @@ private struct GitHubRepoSettingsSheet: View {
                     }
                 }
             }
-            .navigationTitle("GitHub 书库设置")
+            .navigationTitle("书库与续读设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

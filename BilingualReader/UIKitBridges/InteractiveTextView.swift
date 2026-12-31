@@ -6,9 +6,13 @@ struct InteractiveTextView: UIViewRepresentable {
     let attributedText: NSAttributedString
     let highlightColor: UIColor
     let tapLookupEnabled: Bool
+    var theme: ReaderTheme = .light
+    var highlights: [TextHighlight] = []
     let onWordTap: (String) -> Void
     let onFootnoteTap: (String) -> Void
     var onBackgroundTap: (() -> Void)? = nil
+    var onCreateHighlight: ((NSRange, String, HighlightColor) -> Void)? = nil
+    var onCreateNote: ((NSRange, String) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -34,14 +38,15 @@ struct InteractiveTextView: UIViewRepresentable {
         textView.addGestureRecognizer(tap)
         context.coordinator.textView = textView
 
-        textView.attributedText = attributedText
+        textView.attributedText = composedAttributedText
         return textView
     }
 
     func updateUIView(_ uiView: WordLookupTextView, context: Context) {
         context.coordinator.parent = self
-        if !uiView.attributedText.isEqual(to: attributedText) {
-            uiView.attributedText = attributedText
+        let desired = composedAttributedText
+        if !uiView.attributedText.isEqual(to: desired) {
+            uiView.attributedText = desired
             uiView.invalidateIntrinsicContentSize()
         }
     }
@@ -51,6 +56,23 @@ struct InteractiveTextView: UIViewRepresentable {
         guard width > 0 else { return nil }
         let fitted = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         return CGSize(width: width, height: ceil(fitted.height))
+    }
+
+    var composedAttributedText: NSAttributedString {
+        guard !highlights.isEmpty else { return attributedText }
+        let mutable = NSMutableAttributedString(attributedString: attributedText)
+        let maxLen = mutable.length
+        for hl in highlights {
+            let start = max(0, min(hl.utf16Start, maxLen))
+            let length = max(0, min(hl.utf16Length, maxLen - start))
+            guard length > 0 else { continue }
+            mutable.addAttribute(
+                .backgroundColor,
+                value: hl.color.uiBackgroundColor(for: theme),
+                range: NSRange(location: start, length: length)
+            )
+        }
+        return mutable
     }
 
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
@@ -73,7 +95,6 @@ struct InteractiveTextView: UIViewRepresentable {
             guard recognizer.state == .ended,
                   let textView = recognizer.view as? WordLookupTextView else { return }
 
-            // If user already has an active text selection, let them clear it first.
             if textView.selectedRange.length > 0 {
                 textView.selectedTextRange = nil
                 return
@@ -128,6 +149,55 @@ struct InteractiveTextView: UIViewRepresentable {
             return nil
         }
 
+        func textView(
+            _ textView: UITextView,
+            editMenuForTextIn range: NSRange,
+            suggestedActions: [UIMenuElement]
+        ) -> UIMenu? {
+            guard range.length > 0,
+                  let full = textView.attributedText?.string as NSString?,
+                  range.location + range.length <= full.length else {
+                return UIMenu(children: suggestedActions)
+            }
+
+            let selectedQuote = full.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !selectedQuote.isEmpty else {
+                return UIMenu(children: suggestedActions)
+            }
+
+            var customItems: [UIMenuElement] = []
+
+            if let onCreateHighlight = parent.onCreateHighlight {
+                let colorActions = HighlightColor.allCases.map { color in
+                    UIAction(title: color.label, image: UIImage(systemName: "highlighter")) { [weak textView] _ in
+                        onCreateHighlight(range, selectedQuote, color)
+                        textView?.selectedTextRange = nil
+                    }
+                }
+                customItems.append(UIMenu(title: "高亮", image: UIImage(systemName: "highlighter"), children: colorActions))
+            }
+
+            if let onCreateNote = parent.onCreateNote {
+                customItems.append(
+                    UIAction(title: "写笔记", image: UIImage(systemName: "note.text.badge.plus")) { [weak textView] _ in
+                        onCreateNote(range, selectedQuote)
+                        textView?.selectedTextRange = nil
+                    }
+                )
+            }
+
+            if selectedQuote.count <= 48 {
+                customItems.append(
+                    UIAction(title: "词典查词", image: UIImage(systemName: "book.closed")) { [weak self, weak textView] _ in
+                        self?.parent.onWordTap(selectedQuote)
+                        textView?.selectedTextRange = nil
+                    }
+                )
+            }
+
+            return UIMenu(children: customItems + suggestedActions)
+        }
+
         private func characterIndex(at point: CGPoint, in textView: UITextView) -> Int? {
             let textPoint = CGPoint(
                 x: point.x - textView.textContainerInset.left,
@@ -136,7 +206,6 @@ struct InteractiveTextView: UIViewRepresentable {
             let layoutManager = textView.layoutManager
             let container = textView.textContainer
 
-            // Ensure the tap actually falls within the used glyph rect
             let usedRect = layoutManager.usedRect(for: container)
             guard usedRect.insetBy(dx: -8, dy: -6).contains(textPoint) else {
                 return nil
@@ -163,7 +232,6 @@ struct InteractiveTextView: UIViewRepresentable {
                 return nil
             }
 
-            // Use Apple NaturalLanguage tokenizer (handles both English words and Chinese words!)
             let tokenizer = NLTokenizer(unit: .word)
             tokenizer.string = string
             let tokenRange = tokenizer.tokenRange(at: swiftIndex)
@@ -171,11 +239,7 @@ struct InteractiveTextView: UIViewRepresentable {
                 .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespacesAndNewlines))
 
             guard !rawWord.isEmpty else { return nil }
-
-            // Ignore pure digits / footnote bracket numbers
-            if rawWord.allSatisfy(\.isNumber) {
-                return nil
-            }
+            if rawWord.allSatisfy(\.isNumber) { return nil }
 
             let nsRange = NSRange(tokenRange, in: string)
             return (rawWord, nsRange)
@@ -183,7 +247,7 @@ struct InteractiveTextView: UIViewRepresentable {
 
         private func flashHighlight(range: NSRange, in textView: WordLookupTextView) {
             clearHighlightWorkItem?.cancel()
-            let base = parent.attributedText
+            let base = parent.composedAttributedText
             guard range.location + range.length <= base.length else { return }
 
             let mutable = NSMutableAttributedString(attributedString: base)
@@ -192,7 +256,7 @@ struct InteractiveTextView: UIViewRepresentable {
 
             let work = DispatchWorkItem { [weak self, weak textView] in
                 guard let self, let textView else { return }
-                textView.attributedText = self.parent.attributedText
+                textView.attributedText = self.parent.composedAttributedText
             }
             clearHighlightWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: work)

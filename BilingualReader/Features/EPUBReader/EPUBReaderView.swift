@@ -3,20 +3,41 @@ import SwiftUI
 struct EPUBReaderView: View {
     @State private var viewModel: EPUBReaderViewModel
     @Bindable var settings: ReaderSettings
+    @Bindable var annotationStore: AnnotationStore
 
     @State private var showTOC = false
+    @State private var showAnnotations = false
     @State private var showSettings = false
+    @State private var chromeVisible = true
 
-    init(bookId: String, fileURL: URL, settings: ReaderSettings, progressStore: ProgressStore) {
+    init(
+        bookId: String,
+        fileURL: URL,
+        settings: ReaderSettings,
+        progressStore: ProgressStore,
+        annotationStore: AnnotationStore
+    ) {
         self._viewModel = State(
             initialValue: EPUBReaderViewModel(bookId: bookId, fileURL: fileURL, progressStore: progressStore)
         )
         self.settings = settings
+        self.annotationStore = annotationStore
+    }
+
+    private var palette: ThemePalette { settings.palette }
+
+    private var isCurrentSectionBookmarked: Bool {
+        annotationStore.existingBookmark(
+            bookId: viewModel.bookId,
+            format: .epub,
+            chapterIndex: viewModel.currentSpineIndex,
+            blockId: viewModel.currentSpineItem?.id
+        ) != nil
     }
 
     var body: some View {
         ZStack {
-            settings.palette.bgColor.ignoresSafeArea()
+            palette.bgColor.ignoresSafeArea()
 
             if viewModel.isLoading {
                 ProgressView("正在解析 EPUB 3...")
@@ -46,6 +67,11 @@ struct EPUBReaderView: View {
                     },
                     onInternalFileLink: { targetURL, fragment in
                         viewModel.handleInternalLink(fileURL: targetURL, fragment: fragment)
+                    },
+                    onCenterTap: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            chromeVisible.toggle()
+                        }
                     }
                 )
                 .ignoresSafeArea(edges: .bottom)
@@ -53,53 +79,59 @@ struct EPUBReaderView: View {
         }
         .navigationTitle(viewModel.package?.title ?? "EPUB 阅读器")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(chromeVisible ? .visible : .hidden, for: .navigationBar)
+        .statusBarHidden(!chromeVisible)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    showTOC = true
+                    annotationStore.toggleBookmark(
+                        bookId: viewModel.bookId,
+                        format: .epub,
+                        chapterIndex: viewModel.currentSpineIndex,
+                        chapterId: viewModel.currentSpineItem?.id,
+                        blockId: viewModel.currentSpineItem?.id,
+                        title: viewModel.currentTOCTitle,
+                        snippet: "EPUB 3 第 \(viewModel.currentSpineIndex + 1) 节"
+                    )
                 } label: {
-                    Image(systemName: "list.bullet")
+                    Image(systemName: isCurrentSectionBookmarked ? "bookmark.fill" : "bookmark")
+                        .foregroundStyle(isCurrentSectionBookmarked ? palette.accentColor : .primary)
                 }
-                Button {
-                    showSettings = true
+                .accessibilityLabel("收藏书签")
+
+                Menu {
+                    Button {
+                        showTOC = true
+                    } label: {
+                        Label("EPUB 目录", systemImage: "list.bullet")
+                    }
+                    Button {
+                        showAnnotations = true
+                    } label: {
+                        Label("书签与笔记", systemImage: "bookmark")
+                    }
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Label("排版与阅读设置", systemImage: "textformat.size")
+                    }
                 } label: {
-                    Image(systemName: "textformat.size")
+                    Image(systemName: "ellipsis.circle")
                 }
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if let pkg = viewModel.package {
-                HStack(spacing: 12) {
-                    Button {
-                        viewModel.goToPrevious()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .frame(width: 28, height: 28)
-                    }
-                    .disabled(!viewModel.hasPrevious)
-
-                    VStack(spacing: 2) {
-                        Text(viewModel.currentTOCTitle)
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                        Text("EPUB 3 · \(viewModel.currentSpineIndex + 1)/\(pkg.spine.count) · \(Int(round(viewModel.overallFraction * 100)))%")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .onTapGesture { showTOC = true }
-
-                    Button {
-                        viewModel.goToNext()
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .frame(width: 28, height: 28)
-                    }
-                    .disabled(!viewModel.hasNext)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial)
+            if chromeVisible, let pkg = viewModel.package {
+                UnifiedReaderBottomBar(
+                    title: viewModel.currentTOCTitle,
+                    subtitle: "EPUB 3 · \(viewModel.currentSpineIndex + 1)/\(pkg.spine.count) · \(Int(round(viewModel.overallFraction * 100)))%",
+                    palette: palette,
+                    hasPrevious: viewModel.hasPrevious,
+                    hasNext: viewModel.hasNext,
+                    onPrevious: { viewModel.goToPrevious() },
+                    onNext: { viewModel.goToNext() },
+                    onTitleTap: { showTOC = true }
+                )
             }
         }
         .preferredColorScheme(settings.theme.colorScheme)
@@ -108,6 +140,17 @@ struct EPUBReaderView: View {
         }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(settings: settings, showBilingualScale: false, showTapLookupToggle: false)
+        }
+        .sheet(isPresented: $showAnnotations) {
+            AnnotationsSheetView(
+                bookId: viewModel.bookId,
+                bookTitle: viewModel.package?.title ?? "EPUB",
+                format: .epub,
+                annotationStore: annotationStore,
+                onJumpToBookmark: { bm in
+                    viewModel.goToSpine(index: bm.chapterIndex)
+                }
+            )
         }
         .sheet(isPresented: $showTOC) {
             if let pkg = viewModel.package {

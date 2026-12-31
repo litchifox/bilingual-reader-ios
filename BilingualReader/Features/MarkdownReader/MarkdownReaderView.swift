@@ -12,6 +12,7 @@ struct MarkdownReaderView: View {
     let fileURL: URL
     @Bindable var settings: ReaderSettings
     let progressStore: ProgressStore
+    @Bindable var annotationStore: AnnotationStore
     @Bindable var speechManager: SpeechPlaybackManager
 
     @State private var rawText: String = ""
@@ -21,13 +22,16 @@ struct MarkdownReaderView: View {
 
     @State private var viewStyle: ViewStyle = .rendered
     @State private var showTOC = false
+    @State private var showAnnotations = false
     @State private var showSettings = false
     @State private var pendingScrollId: String?
+    @State private var scrolledNodeId: String?
     @State private var currentVisibleId: String?
     @State private var lookupTerm: DictionaryTerm?
     @State private var activeFootnote: BookFootnote?
     @State private var searchQuery: String = ""
     @State private var copiedSource = false
+    @State private var chromeVisible = true
 
     private var palette: ThemePalette { settings.palette }
 
@@ -55,6 +59,8 @@ struct MarkdownReaderView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(chromeVisible ? .visible : .hidden, for: .navigationBar)
+        .statusBarHidden(!chromeVisible)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("视图", selection: $viewStyle) {
@@ -76,15 +82,40 @@ struct MarkdownReaderView: View {
                     .accessibilityLabel("语音朗读")
 
                     Button {
-                        showTOC = true
+                        toggleCurrentMarkdownBookmark()
                     } label: {
-                        Image(systemName: "list.bullet")
+                        let bookmarked = annotationStore.existingBookmark(
+                            bookId: bookId,
+                            format: .markdown,
+                            chapterIndex: 0,
+                            blockId: currentVisibleId
+                        ) != nil
+                        Image(systemName: bookmarked ? "bookmark.fill" : "bookmark")
+                            .foregroundStyle(bookmarked ? palette.accentColor : .primary)
                     }
+                    .accessibilityLabel("收藏书签")
                 }
-                Button {
-                    showSettings = true
+
+                Menu {
+                    if viewStyle == .rendered {
+                        Button {
+                            showTOC = true
+                        } label: {
+                            Label("Markdown 目录", systemImage: "list.bullet")
+                        }
+                        Button {
+                            showAnnotations = true
+                        } label: {
+                            Label("书签与笔记", systemImage: "bookmark")
+                        }
+                    }
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Label("排版与阅读设置", systemImage: "textformat.size")
+                    }
                 } label: {
-                    Image(systemName: "textformat.size")
+                    Image(systemName: "ellipsis.circle")
                 }
             }
         }
@@ -94,6 +125,17 @@ struct MarkdownReaderView: View {
         }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(settings: settings)
+        }
+        .sheet(isPresented: $showAnnotations) {
+            AnnotationsSheetView(
+                bookId: bookId,
+                bookTitle: title,
+                format: .markdown,
+                annotationStore: annotationStore,
+                onJumpToBookmark: { bm in
+                    pendingScrollId = bm.blockId
+                }
+            )
         }
         .sheet(isPresented: $showTOC) {
             if let doc = document {
@@ -149,15 +191,18 @@ struct MarkdownReaderView: View {
                                     .stroke(isSpeakingNode ? palette.accentColor.opacity(0.35) : .clear, lineWidth: 1)
                             )
                             .id(node.id)
-                            .onAppear {
-                                currentVisibleId = node.id
-                                saveProgress(nodeId: node.id, totalNodes: filteredNodes.count, nodes: filteredNodes)
-                            }
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 20)
                 .padding(.vertical, 18)
-                .padding(.bottom, 56)
+                .padding(.bottom, 64)
+            }
+            .scrollPosition(id: $scrolledNodeId, anchor: .top)
+            .onChange(of: scrolledNodeId) { _, topId in
+                guard let topId else { return }
+                currentVisibleId = topId
+                saveProgress(nodeId: topId, totalNodes: filteredNodes.count, nodes: filteredNodes)
             }
             .onChange(of: pendingScrollId) { _, target in
                 guard let target else { return }
@@ -165,6 +210,7 @@ struct MarkdownReaderView: View {
                     withAnimation {
                         proxy.scrollTo(target, anchor: .top)
                     }
+                    scrolledNodeId = target
                     pendingScrollId = nil
                 }
             }
@@ -179,6 +225,8 @@ struct MarkdownReaderView: View {
                    let savedId = saved.blockId {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                         proxy.scrollTo(savedId, anchor: .top)
+                        scrolledNodeId = savedId
+                        currentVisibleId = savedId
                     }
                 }
             }
@@ -188,26 +236,46 @@ struct MarkdownReaderView: View {
                 if speechManager.isActive {
                     SpeechPlayerBar(speechManager: speechManager, palette: palette)
                 }
-                HStack(spacing: 12) {
-                    Picker("语言", selection: $settings.readingMode) {
-                        ForEach(ReadingMode.allCases) { mode in
-                            Text(mode.shortLabel).tag(mode)
+                if chromeVisible {
+                    HStack(spacing: 12) {
+                        Picker("语言", selection: $settings.readingMode) {
+                            ForEach(ReadingMode.allCases) { mode in
+                                Text(mode.shortLabel).tag(mode)
+                            }
                         }
+                        .pickerStyle(.segmented)
+                        .frame(width: 156)
+
+                        Spacer()
+
+                        Button {
+                            showTOC = true
+                        } label: {
+                            Text("MD · \(doc.headings.count) 节")
+                                .font(.caption2)
+                                .foregroundStyle(palette.mutedColor)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 156)
-
-                    Spacer()
-
-                    Text("MD · \(doc.headings.count) 节")
-                        .font(.caption2)
-                        .foregroundStyle(palette.mutedColor)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial)
             }
         }
+    }
+
+    private func toggleCurrentMarkdownBookmark() {
+        let nodeId = currentVisibleId ?? document?.nodes.first?.id
+        annotationStore.toggleBookmark(
+            bookId: bookId,
+            format: .markdown,
+            chapterIndex: 0,
+            chapterId: nil,
+            blockId: nodeId,
+            title: title,
+            snippet: "Markdown 位置 \(nodeId ?? "")"
+        )
     }
 
     private func toggleMarkdownSpeech() {
@@ -273,7 +341,10 @@ struct MarkdownReaderView: View {
                 highlightColor: palette.highlight,
                 tapLookupEnabled: settings.tapWordLookupEnabled,
                 onWordTap: { word in lookupTerm = DictionaryTerm(term: word) },
-                onFootnoteTap: { fnId in openFootnote(fnId, in: doc) }
+                onFootnoteTap: { fnId in openFootnote(fnId, in: doc) },
+                onBackgroundTap: {
+                    withAnimation(.easeInOut(duration: 0.2)) { chromeVisible.toggle() }
+                }
             )
             .padding(.vertical, settings.readingMode == .bilingual ? 10 : 0)
             .padding(.horizontal, settings.readingMode == .bilingual ? 13 : 0)
@@ -315,7 +386,10 @@ struct MarkdownReaderView: View {
                 highlightColor: palette.highlight,
                 tapLookupEnabled: settings.tapWordLookupEnabled,
                 onWordTap: { word in lookupTerm = DictionaryTerm(term: word) },
-                onFootnoteTap: { fnId in openFootnote(fnId, in: doc) }
+                onFootnoteTap: { fnId in openFootnote(fnId, in: doc) },
+                onBackgroundTap: {
+                    withAnimation(.easeInOut(duration: 0.2)) { chromeVisible.toggle() }
+                }
             )
         }
     }

@@ -5,6 +5,7 @@ enum BookFormat: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
     case html
     case epub
     case markdown
+    case pdf
 
     var id: String { rawValue }
 
@@ -14,6 +15,7 @@ enum BookFormat: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
         case .html: return "HTML"
         case .epub: return "EPUB 3"
         case .markdown: return "Markdown"
+        case .pdf: return "PDF"
         }
     }
 
@@ -23,6 +25,7 @@ enum BookFormat: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
         case .html: return "HTML"
         case .epub: return "EPUB"
         case .markdown: return "MD"
+        case .pdf: return "PDF"
         }
     }
 
@@ -32,6 +35,7 @@ enum BookFormat: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
         case .html: return "safari"
         case .epub: return "books.vertical"
         case .markdown: return "doc.richtext"
+        case .pdf: return "doc.text.viewfinder"
         }
     }
 
@@ -41,6 +45,7 @@ enum BookFormat: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
         case .epub: return 1
         case .html: return 2
         case .markdown: return 3
+        case .pdf: return 4
         }
     }
 
@@ -50,6 +55,7 @@ enum BookFormat: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
         case "html", "htm": return .html
         case "epub": return .epub
         case "md", "markdown": return .markdown
+        case "pdf": return .pdf
         default: return nil
         }
     }

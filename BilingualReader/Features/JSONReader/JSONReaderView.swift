@@ -1,14 +1,27 @@
 import SwiftUI
 
+private struct PendingNoteDraft: Identifiable {
+    let id = UUID()
+    let blockId: String
+    let language: String
+    let range: NSRange
+    let quote: String
+}
+
 struct JSONReaderView: View {
     @State private var viewModel: JSONReaderViewModel
     @Bindable var settings: ReaderSettings
+    @Bindable var annotationStore: AnnotationStore
     @Bindable var speechManager: SpeechPlaybackManager
 
+    @State private var scrolledBlockId: String?
     @State private var showTOC = false
     @State private var showSettings = false
+    @State private var showAnnotations = false
     @State private var activeFootnote: BookFootnote?
     @State private var lookupTerm: DictionaryTerm?
+    @State private var pendingNoteDraft: PendingNoteDraft?
+    @State private var editingHighlight: TextHighlight?
     @State private var chromeVisible = true
 
     init(
@@ -16,16 +29,27 @@ struct JSONReaderView: View {
         fileURL: URL,
         settings: ReaderSettings,
         progressStore: ProgressStore,
+        annotationStore: AnnotationStore,
         speechManager: SpeechPlaybackManager
     ) {
         self._viewModel = State(
             initialValue: JSONReaderViewModel(bookId: bookId, fileURL: fileURL, progressStore: progressStore)
         )
         self.settings = settings
+        self.annotationStore = annotationStore
         self.speechManager = speechManager
     }
 
     private var palette: ThemePalette { settings.palette }
+
+    private var isCurrentLocationBookmarked: Bool {
+        annotationStore.existingBookmark(
+            bookId: viewModel.bookId,
+            format: .json,
+            chapterIndex: viewModel.currentChapterIndex,
+            blockId: viewModel.currentBlockId
+        ) != nil
+    }
 
     var body: some View {
         ZStack {
@@ -46,6 +70,7 @@ struct JSONReaderView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(chromeVisible ? .visible : .hidden, for: .navigationBar)
+        .statusBarHidden(!chromeVisible)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("模式", selection: $settings.readingMode) {
@@ -54,7 +79,7 @@ struct JSONReaderView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 170)
+                .frame(width: 156)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
@@ -66,23 +91,41 @@ struct JSONReaderView: View {
                 .accessibilityLabel("语音朗读")
 
                 Button {
-                    showTOC = true
+                    toggleCurrentBookmark()
                 } label: {
-                    Image(systemName: "list.bullet")
+                    Image(systemName: isCurrentLocationBookmarked ? "bookmark.fill" : "bookmark")
+                        .foregroundStyle(isCurrentLocationBookmarked ? palette.accentColor : .primary)
                 }
-                .accessibilityLabel("目录")
+                .accessibilityLabel("收藏书签")
 
-                Button {
-                    showSettings = true
+                Menu {
+                    Button {
+                        showTOC = true
+                    } label: {
+                        Label("章节目录", systemImage: "list.bullet")
+                    }
+                    Button {
+                        showAnnotations = true
+                    } label: {
+                        Label("书签、划线与笔记", systemImage: "highlighter")
+                    }
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Label("排版与阅读设置", systemImage: "textformat.size")
+                    }
                 } label: {
-                    Image(systemName: "textformat.size")
+                    Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityLabel("阅读设置")
+                .accessibilityLabel("更多选项")
             }
         }
         .preferredColorScheme(settings.theme.colorScheme)
         .task {
             await viewModel.loadBook()
+            if let initial = viewModel.currentBlockId {
+                scrolledBlockId = initial
+            }
         }
         .onDisappear {
             viewModel.flushProgress()
@@ -99,6 +142,22 @@ struct JSONReaderView: View {
                 }
             }
         }
+        .sheet(isPresented: $showAnnotations) {
+            if let book = viewModel.book {
+                AnnotationsSheetView(
+                    bookId: viewModel.bookId,
+                    bookTitle: book.title.zh.isEmpty ? book.title.en : book.title.zh,
+                    format: .json,
+                    annotationStore: annotationStore,
+                    onJumpToBookmark: { bm in
+                        viewModel.selectChapter(at: bm.chapterIndex, scrollTo: bm.blockId)
+                    },
+                    onJumpToHighlight: { hl in
+                        viewModel.selectChapter(at: hl.chapterIndex, scrollTo: hl.blockId)
+                    }
+                )
+            }
+        }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(settings: settings)
         }
@@ -113,6 +172,25 @@ struct JSONReaderView: View {
         .sheet(item: $lookupTerm) { item in
             DictionaryLookupSheet(term: item.term)
         }
+        .sheet(item: $pendingNoteDraft) { draft in
+            NoteEditorSheet(quote: draft.quote) { color, note in
+                saveHighlight(
+                    blockId: draft.blockId,
+                    language: draft.language,
+                    range: draft.range,
+                    quote: draft.quote,
+                    color: color,
+                    note: note
+                )
+            }
+        }
+        .sheet(item: $editingHighlight) { hl in
+            NoteEditorSheet(highlight: hl) { newColor, newNote in
+                annotationStore.updateHighlight(id: hl.id, color: newColor, note: newNote)
+            } onDelete: {
+                annotationStore.deleteHighlight(id: hl.id)
+            }
+        }
     }
 
     @ViewBuilder
@@ -120,16 +198,13 @@ struct JSONReaderView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    // Top book hero on frontmatter / first chapter
                     if viewModel.currentChapterIndex == 0 {
                         bookHeroHeader(book: book)
                     }
 
-                    // Chapter header
                     chapterHeader(book: book, chapter: chapter)
                         .id("chapter-top-\(chapter.id)")
 
-                    // Content blocks
                     ForEach(chapter.blocks) { block in
                         BlockRowView(
                             block: block,
@@ -137,6 +212,8 @@ struct JSONReaderView: View {
                             activeSpeechLanguage: speechManager.isActive && speechManager.currentBlockId == block.id
                                 ? speechManager.currentLanguage
                                 : nil,
+                            enHighlights: annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "en"),
+                            zhHighlights: annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "zh"),
                             onWordTap: { word in
                                 lookupTerm = DictionaryTerm(term: word)
                             },
@@ -152,20 +229,44 @@ struct JSONReaderView: View {
                             },
                             onSpeakFromHere: {
                                 startSpeech(fromBlockId: block.id)
+                            },
+                            onCreateHighlight: { lang, range, quote, color in
+                                saveHighlight(
+                                    blockId: block.id,
+                                    language: lang,
+                                    range: range,
+                                    quote: quote,
+                                    color: color,
+                                    note: ""
+                                )
+                            },
+                            onCreateNote: { lang, range, quote in
+                                pendingNoteDraft = PendingNoteDraft(
+                                    blockId: block.id,
+                                    language: lang,
+                                    range: range,
+                                    quote: quote
+                                )
+                            },
+                            onTapHighlight: { hl in
+                                editingHighlight = hl
                             }
                         )
                         .id(block.id)
-                        .onAppear {
-                            viewModel.recordVisibleBlock(block.id)
-                        }
                     }
 
-                    // Chapter footer navigation
                     chapterFooterNav(chapter: chapter)
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 20)
                 .padding(.top, 14)
-                .padding(.bottom, 76)
+                .padding(.bottom, 84)
+            }
+            .scrollPosition(id: $scrolledBlockId, anchor: .top)
+            .onChange(of: scrolledBlockId) { _, topId in
+                guard let topId,
+                      chapter.blocks.contains(where: { $0.id == topId }) else { return }
+                viewModel.recordVisibleBlock(topId)
             }
             .onChange(of: viewModel.pendingScrollBlockId) { _, targetId in
                 guard let targetId else { return }
@@ -173,6 +274,7 @@ struct JSONReaderView: View {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         proxy.scrollTo(targetId, anchor: .top)
                     }
+                    scrolledBlockId = targetId
                     viewModel.pendingScrollBlockId = nil
                 }
             }
@@ -199,6 +301,7 @@ struct JSONReaderView: View {
                 if let targetId = viewModel.pendingScrollBlockId {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                         proxy.scrollTo(targetId, anchor: .top)
+                        scrolledBlockId = targetId
                         viewModel.pendingScrollBlockId = nil
                     }
                 }
@@ -210,10 +313,61 @@ struct JSONReaderView: View {
                     SpeechPlayerBar(speechManager: speechManager, palette: palette)
                 }
                 if chromeVisible {
-                    bottomStatusBar(book: book, chapter: chapter)
+                    UnifiedReaderBottomBar(
+                        title: settings.readingMode == .en ? chapter.title.en : chapter.title.zh,
+                        subtitle: "\(viewModel.currentChapterIndex + 1)/\(book.chapters.count) 章 · \(Int(round(viewModel.overallProgressFraction * 100)))%\(settings.tapWordLookupEnabled ? " · 点词查词" : "")",
+                        palette: palette,
+                        hasPrevious: viewModel.hasPreviousChapter,
+                        hasNext: viewModel.hasNextChapter,
+                        onPrevious: { viewModel.goToPreviousChapter() },
+                        onNext: { viewModel.goToNextChapter() },
+                        onTitleTap: { showTOC = true }
+                    )
                 }
             }
         }
+    }
+
+    private func toggleCurrentBookmark() {
+        guard let chapter = viewModel.currentChapter else { return }
+        let blockId = viewModel.currentBlockId ?? chapter.blocks.first?.id
+        let block = chapter.blocks.first { $0.id == blockId } ?? chapter.blocks.first
+        let snippet = settings.readingMode == .en ? (block?.en ?? "") : (block?.zh ?? block?.en ?? "")
+        let title = settings.readingMode == .en ? chapter.title.en : chapter.title.zh
+
+        annotationStore.toggleBookmark(
+            bookId: viewModel.bookId,
+            format: .json,
+            chapterIndex: viewModel.currentChapterIndex,
+            chapterId: chapter.id,
+            blockId: blockId,
+            title: title,
+            snippet: SpeechTextCleaner.cleanForSpeech(snippet)
+        )
+    }
+
+    private func saveHighlight(
+        blockId: String,
+        language: String,
+        range: NSRange,
+        quote: String,
+        color: HighlightColor,
+        note: String
+    ) {
+        guard let chapter = viewModel.currentChapter else { return }
+        let chTitle = settings.readingMode == .en ? chapter.title.en : chapter.title.zh
+        annotationStore.addHighlight(
+            bookId: viewModel.bookId,
+            chapterIndex: viewModel.currentChapterIndex,
+            chapterId: chapter.id,
+            chapterTitle: chTitle,
+            blockId: blockId,
+            language: language,
+            range: range,
+            color: color,
+            quote: quote,
+            note: note
+        )
     }
 
     private func toggleSpeechFromCurrentPosition() {
@@ -341,52 +495,5 @@ struct JSONReaderView: View {
             .opacity(viewModel.hasNextChapter ? 1 : 0.4)
         }
         .padding(.top, 20)
-    }
-
-    private func bottomStatusBar(book: StructuredBook, chapter: BookChapter) -> some View {
-        VStack(spacing: 0) {
-            Divider().overlay(palette.borderColor)
-            HStack(spacing: 12) {
-                Button {
-                    viewModel.goToPreviousChapter()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .frame(width: 28, height: 28)
-                }
-                .disabled(!viewModel.hasPreviousChapter)
-
-                VStack(spacing: 2) {
-                    Text(settings.readingMode == .en ? chapter.title.en : chapter.title.zh)
-                        .font(.caption.weight(.medium))
-                        .lineLimit(1)
-                        .foregroundStyle(palette.fgColor)
-                    HStack(spacing: 8) {
-                        Text("\(viewModel.currentChapterIndex + 1)/\(book.chapters.count) 章")
-                        Text("·")
-                        Text("\(Int(round(viewModel.overallProgressFraction * 100)))%")
-                        if settings.tapWordLookupEnabled {
-                            Text("· 点词查词")
-                        }
-                    }
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(palette.mutedColor)
-                }
-                .frame(maxWidth: .infinity)
-                .onTapGesture {
-                    showTOC = true
-                }
-
-                Button {
-                    viewModel.goToNextChapter()
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .frame(width: 28, height: 28)
-                }
-                .disabled(!viewModel.hasNextChapter)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.ultraThinMaterial)
-        }
     }
 }

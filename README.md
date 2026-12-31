@@ -10,18 +10,21 @@
    - **点词查词**：桥接 UIKit `UITextView` + Apple `NaturalLanguage` 分词，点击英文或中文词条直接呼出系统词典 `UIReferenceLibraryViewController`。
    - **排版定制**：字体组合（英衬中黑 / 经典衬线 / 现代黑体 / 护眼圆体）、基础字号（13–26pt）、**中英字号比例**（0.80x–1.20x）、行距、白/纸/暗三套主题。
    - 分编目录跳转、原书双语脚注弹窗与阅读进度持久化。
-2. **预编译 HTML & 本地 EPUB 3 阅读器**
+2. **预编译 HTML、EPUB 3 & 原生 PDF 阅读器**
    - **预编译 HTML**：通过 `WKWebView` 渲染并隐藏网页重复工具栏，由原生工具栏双向联动调用 `setReadingMode` / `setTheme` / `setFontSize`，同步目录锚点与阅读进度。
    - **EPUB 3**：内置基于系统 `Compression` 框架的纯 Swift ZIP 解压器与 `XMLParser`（支持 `container.xml`、`content.opf`、`nav.xhtml` 与 `toc.ncx`），支持导入与阅读任意本地 `.epub`。
+   - **PDF 阅读器**：基于系统 `PDFKit`，支持连续滚动 / 左右单页翻页切换、PDF 大纲目录、全文搜索、页码进度持久化、书签与暖纸/深暗护眼滤镜，并支持按需下载 GitHub 仓库中的 `source/*.pdf` 底本。
 3. **双语 Markdown 查看器**
    - 支持直接导入与渲染 `.md` 文件，一键切换 **阅读视图 / 源码视图**（源码视图支持行号、关键词搜索与复制）。
 4. **双语语音朗读（TTS）**
    - 基于系统 `AVSpeechSynthesizer` + `AVAudioSession`（支持后台播放与锁屏/AirPods 控制），零第三方依赖。
    - 支持 **英中交替 / 仅英文 / 仅中文** 三种朗读模式、0.70x–1.50x 语速调节、系统增强/高音质中英文音色选择与睡眠定时（15/30/60 分钟或本章后停止）。
    - 朗读时高亮当前英文/中文段落并自动滚动跟随，支持长按任意段落「从本段开始语音朗读」以及章末自动连播下一章。
-5. **GitHub 书库一键同步**
-   - 默认对接 `litchifox/bilingual-books`（`main` 分支，可在书架右上角设置中修改仓库或填写可选 Token）。
-   - 通过单次 GitHub Git Trees API（支持 `ETag` 增量校验）自动扫描仓库下所有 `<book-slug>/dist/book.json`、`*.html`、`*.epub` 与 `*-Bilingual.md`；新翻译的书推送到仓库后，在手机书架下拉或点击刷新即可自动同步阅读。
+5. **书签、划线、笔记与 Markdown 导出**
+   - 全格式统一支持书签收藏与跳转；JSON 主模式支持划选任意中英文片段进行四色高亮与写笔记，支持一键导出/分享标准 Markdown 笔记。
+6. **离线优先保障、冷启动自动续读与 GitHub 书库同步**
+   - 默认对接 `litchifox/bilingual-books`（`main` 分支，支持 `ETag` 与 SHA 增量校验）；已缓存书籍始终优先离线秒开，远端更新后台静默拉取。
+   - 支持冷启动自动续读上次打开的书籍（可在设置中开关），并通过 iOS 17 `.scrollPosition(id:)` 精准锚定段落顶部进度；全阅读器统一沉浸式工具栏（轻点中央区域隐藏/呼出）。
 
 ## 编译与运行
 

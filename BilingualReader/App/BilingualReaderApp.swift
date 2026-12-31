@@ -4,9 +4,11 @@ import SwiftUI
 struct BilingualReaderApp: App {
     @State private var settings = ReaderSettings()
     @State private var progressStore = ProgressStore()
+    @State private var annotationStore = AnnotationStore()
     @State private var libraryStore = LibraryStore()
     @State private var speechManager = SpeechPlaybackManager()
     @State private var navigationPath: [ReaderLaunchTarget] = []
+    @State private var didPerformColdStartResume = false
 
     var body: some Scene {
         WindowGroup {
@@ -14,23 +16,42 @@ struct BilingualReaderApp: App {
                 LibraryView(
                     libraryStore: libraryStore,
                     settings: settings,
-                    progressStore: progressStore
+                    progressStore: progressStore,
+                    annotationStore: annotationStore
                 ) { target in
-                    navigationPath.append(target)
+                    openTarget(target)
                 }
                 .navigationDestination(for: ReaderLaunchTarget.self) { target in
                     readerView(for: target)
                 }
             }
+            .onAppear {
+                performColdStartAutoResumeIfNeeded()
+            }
             .onOpenURL { url in
                 if let book = try? libraryStore.importLocalFile(from: url),
                    let localURL = libraryStore.localFileURL(for: book, format: book.primaryFormat) {
-                    navigationPath.append(
-                        ReaderLaunchTarget(book: book, format: book.primaryFormat, fileURL: localURL)
-                    )
+                    openTarget(ReaderLaunchTarget(book: book, format: book.primaryFormat, fileURL: localURL))
                 }
             }
         }
+    }
+
+    private func openTarget(_ target: ReaderLaunchTarget) {
+        progressStore.recordOpened(bookId: target.book.id, format: target.format)
+        navigationPath.append(target)
+    }
+
+    private func performColdStartAutoResumeIfNeeded() {
+        guard !didPerformColdStartResume else { return }
+        didPerformColdStartResume = true
+        guard settings.autoResumeOnLaunch,
+              navigationPath.isEmpty,
+              let last = progressStore.lastOpenedSession,
+              let target = libraryStore.resolveOfflineTarget(bookId: last.bookId, format: last.format) else {
+            return
+        }
+        navigationPath.append(target)
     }
 
     @ViewBuilder
@@ -42,6 +63,7 @@ struct BilingualReaderApp: App {
                 fileURL: target.fileURL,
                 settings: settings,
                 progressStore: progressStore,
+                annotationStore: annotationStore,
                 speechManager: speechManager
             )
         case .html:
@@ -50,14 +72,16 @@ struct BilingualReaderApp: App {
                 title: target.book.displayTitle,
                 fileURL: target.fileURL,
                 settings: settings,
-                progressStore: progressStore
+                progressStore: progressStore,
+                annotationStore: annotationStore
             )
         case .epub:
             EPUBReaderView(
                 bookId: target.book.id,
                 fileURL: target.fileURL,
                 settings: settings,
-                progressStore: progressStore
+                progressStore: progressStore,
+                annotationStore: annotationStore
             )
         case .markdown:
             MarkdownReaderView(
@@ -66,7 +90,17 @@ struct BilingualReaderApp: App {
                 fileURL: target.fileURL,
                 settings: settings,
                 progressStore: progressStore,
+                annotationStore: annotationStore,
                 speechManager: speechManager
+            )
+        case .pdf:
+            PDFReaderView(
+                bookId: target.book.id,
+                title: target.book.displayTitle,
+                fileURL: target.fileURL,
+                settings: settings,
+                progressStore: progressStore,
+                annotationStore: annotationStore
             )
         }
     }

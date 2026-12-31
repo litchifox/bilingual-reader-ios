@@ -126,6 +126,50 @@ struct ReaderSettingsSnapshot: Codable, Equatable, Sendable {
     var lineSpacingMultiplier: Double = 1.68
     var tapWordLookupEnabled: Bool = true
     var paragraphSpacing: Double = 20.0
+    var autoResumeOnLaunch: Bool = true
+
+    enum CodingKeys: String, CodingKey {
+        case readingMode, theme, fontFamily, baseFontSize, enToZhScale
+        case lineSpacingMultiplier, tapWordLookupEnabled, paragraphSpacing, autoResumeOnLaunch
+    }
+
+    init() {}
+
+    init(
+        readingMode: ReadingMode,
+        theme: ReaderTheme,
+        fontFamily: ReaderFontFamily,
+        baseFontSize: Double,
+        enToZhScale: Double,
+        lineSpacingMultiplier: Double,
+        tapWordLookupEnabled: Bool,
+        paragraphSpacing: Double,
+        autoResumeOnLaunch: Bool
+    ) {
+        self.readingMode = readingMode
+        self.theme = theme
+        self.fontFamily = fontFamily
+        self.baseFontSize = baseFontSize
+        self.enToZhScale = enToZhScale
+        self.lineSpacingMultiplier = lineSpacingMultiplier
+        self.tapWordLookupEnabled = tapWordLookupEnabled
+        self.paragraphSpacing = paragraphSpacing
+        self.autoResumeOnLaunch = autoResumeOnLaunch
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let def = ReaderSettingsSnapshot()
+        readingMode = try c.decodeIfPresent(ReadingMode.self, forKey: .readingMode) ?? def.readingMode
+        theme = try c.decodeIfPresent(ReaderTheme.self, forKey: .theme) ?? def.theme
+        fontFamily = try c.decodeIfPresent(ReaderFontFamily.self, forKey: .fontFamily) ?? def.fontFamily
+        baseFontSize = try c.decodeIfPresent(Double.self, forKey: .baseFontSize) ?? def.baseFontSize
+        enToZhScale = try c.decodeIfPresent(Double.self, forKey: .enToZhScale) ?? def.enToZhScale
+        lineSpacingMultiplier = try c.decodeIfPresent(Double.self, forKey: .lineSpacingMultiplier) ?? def.lineSpacingMultiplier
+        tapWordLookupEnabled = try c.decodeIfPresent(Bool.self, forKey: .tapWordLookupEnabled) ?? def.tapWordLookupEnabled
+        paragraphSpacing = try c.decodeIfPresent(Double.self, forKey: .paragraphSpacing) ?? def.paragraphSpacing
+        autoResumeOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoResumeOnLaunch) ?? def.autoResumeOnLaunch
+    }
 }
 
 @MainActor
@@ -142,6 +186,7 @@ final class ReaderSettings {
     var lineSpacingMultiplier: Double { didSet { persist() } }
     var tapWordLookupEnabled: Bool { didSet { persist() } }
     var paragraphSpacing: Double { didSet { persist() } }
+    var autoResumeOnLaunch: Bool { didSet { persist() } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -160,6 +205,7 @@ final class ReaderSettings {
         self.lineSpacingMultiplier = snapshot.lineSpacingMultiplier
         self.tapWordLookupEnabled = snapshot.tapWordLookupEnabled
         self.paragraphSpacing = snapshot.paragraphSpacing
+        self.autoResumeOnLaunch = snapshot.autoResumeOnLaunch
     }
 
     var chineseFontSize: CGFloat {
@@ -184,6 +230,7 @@ final class ReaderSettings {
         lineSpacingMultiplier = def.lineSpacingMultiplier
         tapWordLookupEnabled = def.tapWordLookupEnabled
         paragraphSpacing = def.paragraphSpacing
+        autoResumeOnLaunch = def.autoResumeOnLaunch
     }
 
     private func persist() {
@@ -195,7 +242,8 @@ final class ReaderSettings {
             enToZhScale: enToZhScale,
             lineSpacingMultiplier: lineSpacingMultiplier,
             tapWordLookupEnabled: tapWordLookupEnabled,
-            paragraphSpacing: paragraphSpacing
+            paragraphSpacing: paragraphSpacing,
+            autoResumeOnLaunch: autoResumeOnLaunch
         )
         if let data = try? JSONEncoder().encode(snapshot) {
             defaults.set(data, forKey: Self.storageKey)

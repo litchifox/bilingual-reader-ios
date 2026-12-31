@@ -119,8 +119,13 @@ struct ReaderSettingsSheet: View {
                 }
 
                 if showTapLookupToggle {
-                    Section("交互") {
+                    Section("交互与续读") {
                         Toggle("点词查词（系统词典）", isOn: $settings.tapWordLookupEnabled)
+                        Toggle("冷启动自动续读上次书籍", isOn: $settings.autoResumeOnLaunch)
+                    }
+                } else {
+                    Section("续读") {
+                        Toggle("冷启动自动续读上次书籍", isOn: $settings.autoResumeOnLaunch)
                     }
                 }
 

@@ -25,6 +25,7 @@ struct ReaderWebView: UIViewRepresentable {
     let onScrollProgress: (Double) -> Void
     var onTOCDiscovered: (([HTMLTOCEntry]) -> Void)? = nil
     var onInternalFileLink: ((URL, String?) -> Void)? = nil
+    var onCenterTap: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -167,6 +168,10 @@ struct ReaderWebView: UIViewRepresentable {
                 DispatchQueue.main.async { [weak self] in
                     self?.parent.onTOCDiscovered?(entries)
                 }
+            } else if type == "centerTap" {
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.onCenterTap?()
+                }
             }
         }
 
@@ -254,9 +259,10 @@ struct ReaderWebView: UIViewRepresentable {
         }
 
         private func injectBridgeScripts(into webView: WKWebView) {
-            let hideToolbarCSS = (parent.payload == .precompiledHTML(fileURL: currentURL ?? URL(fileURLWithPath: "/")))
-                ? "nav.toolbar { display: none !important; }"
-                : ""
+            let isPrecompiled: Bool
+            if case .precompiledHTML = parent.payload { isPrecompiled = true } else { isPrecompiled = false }
+            let hideToolbarCSS = isPrecompiled ? "nav.toolbar { display: none !important; }" : ""
+
             let js = """
             (function() {
               if (window.__bilingualBridgeInstalled) return;
@@ -277,14 +283,20 @@ struct ReaderWebView: UIViewRepresentable {
                   }
                 }, 250);
               }, { passive: true });
+              document.addEventListener('click', function(e) {
+                var sel = window.getSelection();
+                if (sel && sel.toString().trim().length > 0) return;
+                if (e.target && e.target.closest && e.target.closest('a, button, summary, details')) return;
+                var w = window.innerWidth || 1;
+                if (e.clientX > w * 0.22 && e.clientX < w * 0.78) {
+                  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge) {
+                    window.webkit.messageHandlers.readerBridge.postMessage({ type: 'centerTap' });
+                  }
+                }
+              });
             })();
             """
             webView.evaluateJavaScript(js, completionHandler: nil)
-        }
-
-        private var currentURL: URL? {
-            if case .precompiledHTML(let url) = parent.payload { return url }
-            return nil
         }
 
         private func extractHTMLTOC(from webView: WKWebView) {

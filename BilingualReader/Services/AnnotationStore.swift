@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-private struct AnnotationArchive: Codable {
+struct AnnotationArchive: Codable, Equatable, Sendable {
     var bookmarks: [BookBookmark]
     var highlights: [TextHighlight]
 }
@@ -73,34 +73,46 @@ final class AnnotationStore {
 
     // MARK: - Highlights & Notes
 
-    func highlights(for bookId: String) -> [TextHighlight] {
+    func highlights(for bookId: String, format: BookFormat? = nil) -> [TextHighlight] {
         highlights
-            .filter { $0.bookId == bookId }
+            .filter { $0.bookId == bookId && (format == nil || $0.format == format) }
             .sorted {
                 if $0.chapterIndex != $1.chapterIndex { return $0.chapterIndex < $1.chapterIndex }
+                if $0.utf16Start != $1.utf16Start { return $0.utf16Start < $1.utf16Start }
                 return $0.createdAt < $1.createdAt
             }
     }
 
-    func highlights(for bookId: String, blockId: String, language: String) -> [TextHighlight] {
+    func highlights(for bookId: String, blockId: String, language: String, format: BookFormat? = nil) -> [TextHighlight] {
         highlights.filter {
-            $0.bookId == bookId && $0.blockId == blockId && $0.language == language
+            $0.bookId == bookId
+            && $0.blockId == blockId
+            && $0.language == language
+            && (format == nil || $0.format == format)
         }
     }
 
-    func highlights(for bookId: String, blockId: String) -> [TextHighlight] {
-        highlights.filter { $0.bookId == bookId && $0.blockId == blockId }
+    func highlights(for bookId: String, blockId: String, format: BookFormat? = nil) -> [TextHighlight] {
+        highlights.filter {
+            $0.bookId == bookId
+            && $0.blockId == blockId
+            && (format == nil || $0.format == format)
+        }
     }
 
-    func highlights(for bookId: String, chapterIndex: Int, language: String) -> [TextHighlight] {
+    func highlights(for bookId: String, chapterIndex: Int, language: String, format: BookFormat? = nil) -> [TextHighlight] {
         highlights.filter {
-            $0.bookId == bookId && $0.chapterIndex == chapterIndex && $0.language == language
+            $0.bookId == bookId
+            && $0.chapterIndex == chapterIndex
+            && $0.language == language
+            && (format == nil || $0.format == format)
         }
     }
 
     @discardableResult
     func addHighlight(
         bookId: String,
+        format: BookFormat = .json,
         chapterIndex: Int,
         chapterId: String?,
         chapterTitle: String,
@@ -114,6 +126,7 @@ final class AnnotationStore {
     ) -> TextHighlight {
         let item = TextHighlight(
             bookId: bookId,
+            format: format,
             chapterIndex: chapterIndex,
             chapterId: chapterId,
             chapterTitle: chapterTitle,
@@ -129,6 +142,38 @@ final class AnnotationStore {
         highlights.append(item)
         persist()
         return item
+    }
+
+    // MARK: - Backup & Restore
+
+    func exportArchive() -> AnnotationArchive {
+        AnnotationArchive(bookmarks: bookmarks, highlights: highlights)
+    }
+
+    func applyBackup(_ archive: AnnotationArchive, replace: Bool) {
+        if replace {
+            bookmarks = archive.bookmarks
+            highlights = archive.highlights
+        } else {
+            var bmMap = Dictionary(uniqueKeysWithValues: bookmarks.map { ($0.id, $0) })
+            for bm in archive.bookmarks where bmMap[bm.id] == nil {
+                bmMap[bm.id] = bm
+            }
+            bookmarks = Array(bmMap.values).sorted { $0.createdAt > $1.createdAt }
+
+            var hlMap = Dictionary(uniqueKeysWithValues: highlights.map { ($0.id, $0) })
+            for hl in archive.highlights {
+                if let existing = hlMap[hl.id] {
+                    if hl.updatedAt > existing.updatedAt {
+                        hlMap[hl.id] = hl
+                    }
+                } else {
+                    hlMap[hl.id] = hl
+                }
+            }
+            highlights = Array(hlMap.values).sorted { $0.createdAt < $1.createdAt }
+        }
+        persist()
     }
 
     func updateHighlight(id: UUID, color: HighlightColor, note: String) {

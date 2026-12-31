@@ -197,7 +197,7 @@ struct JSONReaderView: View {
                         viewModel.selectChapter(at: bm.chapterIndex, scrollTo: bm.blockId)
                     },
                     onJumpToHighlight: { hl in
-                        viewModel.selectChapter(at: hl.chapterIndex, scrollTo: hl.blockId)
+                        viewModel.selectChapter(at: hl.chapterIndex, scrollTo: hl.blockId, charOffset: hl.utf16Start)
                     }
                 )
             }
@@ -276,11 +276,13 @@ struct JSONReaderView: View {
             .onChange(of: viewModel.pendingScrollBlockId) { _, targetId in
                 guard let targetId,
                       chapter.blocks.contains(where: { $0.id == targetId }) else { return }
+                let anchor = scrollAnchor(forBlockId: targetId, charOffset: viewModel.pendingCharOffset, in: chapter)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     withAnimation(.easeInOut(duration: 0.25)) {
-                        proxy.scrollTo(targetId, anchor: .top)
+                        proxy.scrollTo(targetId, anchor: anchor)
                     }
                     viewModel.pendingScrollBlockId = nil
+                    viewModel.pendingCharOffset = nil
                 }
             }
             .onChange(of: settings.readingMode) { _, _ in
@@ -302,9 +304,11 @@ struct JSONReaderView: View {
                 scrolledBlockId = nil
                 if let targetId = viewModel.pendingScrollBlockId,
                    chapter.blocks.contains(where: { $0.id == targetId }) {
+                    let anchor = scrollAnchor(forBlockId: targetId, charOffset: viewModel.pendingCharOffset, in: chapter)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                        proxy.scrollTo(targetId, anchor: .top)
+                        proxy.scrollTo(targetId, anchor: anchor)
                         viewModel.pendingScrollBlockId = nil
+                        viewModel.pendingCharOffset = nil
                     }
                 }
             }
@@ -367,32 +371,51 @@ struct JSONReaderView: View {
                 }
             }
             .onAppear {
-                repaginate(chapter: chapter, size: geo.size, anchorBlockId: viewModel.pendingScrollBlockId ?? viewModel.currentBlockId)
+                repaginate(
+                    chapter: chapter,
+                    size: geo.size,
+                    anchorBlockId: viewModel.pendingScrollBlockId ?? viewModel.currentBlockId,
+                    anchorCharOffset: viewModel.pendingCharOffset ?? viewModel.currentCharOffset
+                )
                 viewModel.pendingScrollBlockId = nil
+                viewModel.pendingCharOffset = nil
             }
             .onChange(of: geo.size) { _, newSize in
                 guard abs(newSize.width - lastViewportSize.width) > 4 || abs(newSize.height - lastViewportSize.height) > 20 else { return }
-                repaginate(chapter: chapter, size: newSize, anchorBlockId: viewModel.currentBlockId)
+                repaginate(chapter: chapter, size: newSize, anchorBlockId: viewModel.currentBlockId, anchorCharOffset: viewModel.currentCharOffset)
             }
             .onChange(of: chapter.id) { _, _ in
-                repaginate(chapter: chapter, size: geo.size, anchorBlockId: viewModel.pendingScrollBlockId ?? viewModel.currentBlockId)
+                repaginate(
+                    chapter: chapter,
+                    size: geo.size,
+                    anchorBlockId: viewModel.pendingScrollBlockId ?? viewModel.currentBlockId,
+                    anchorCharOffset: viewModel.pendingCharOffset ?? viewModel.currentCharOffset
+                )
                 viewModel.pendingScrollBlockId = nil
+                viewModel.pendingCharOffset = nil
             }
             .onChange(of: paginationSignature) { _, _ in
-                repaginate(chapter: chapter, size: geo.size, anchorBlockId: viewModel.currentBlockId)
+                repaginate(chapter: chapter, size: geo.size, anchorBlockId: viewModel.currentBlockId, anchorCharOffset: viewModel.currentCharOffset)
             }
             .onChange(of: currentPageIndex) { _, newPage in
                 guard newPage >= 0 && newPage < pagedChapters.count,
-                      let firstId = pagedChapters[newPage].firstBlockId else { return }
-                viewModel.recordVisibleBlock(firstId)
+                      let firstItem = pagedChapters[newPage].items.first else { return }
+                let offset = settings.readingMode == .zh ? firstItem.zhUTF16Offset : firstItem.enUTF16Offset
+                viewModel.recordVisibleBlock(firstItem.block.id, charOffset: offset)
             }
             .onChange(of: viewModel.pendingScrollBlockId) { _, targetId in
                 guard let targetId else { return }
-                let idx = JSONPaginationEngine.pageIndex(in: pagedChapters, containing: targetId)
+                let idx = JSONPaginationEngine.pageIndex(
+                    in: pagedChapters,
+                    containing: targetId,
+                    charOffset: viewModel.pendingCharOffset,
+                    isChineseOffset: settings.readingMode == .zh
+                )
                 withAnimation(.easeInOut(duration: 0.22)) {
                     currentPageIndex = idx
                 }
                 viewModel.pendingScrollBlockId = nil
+                viewModel.pendingCharOffset = nil
             }
             .onChange(of: speechManager.currentBlockId) { _, spokenBlockId in
                 guard speechManager.isActive, let spokenBlockId else { return }
@@ -411,7 +434,7 @@ struct JSONReaderView: View {
         "\(settings.readingMode.rawValue)|\(settings.fontFamily.rawValue)|\(settings.baseFontSize)|\(settings.enToZhScale)|\(settings.lineSpacingMultiplier)"
     }
 
-    private func repaginate(chapter: BookChapter, size: CGSize, anchorBlockId: String?) {
+    private func repaginate(chapter: BookChapter, size: CGSize, anchorBlockId: String?, anchorCharOffset: Int? = nil) {
         guard size.width > 100 && size.height > 100 else { return }
         lastViewportSize = size
         let spec = JSONPaginationEngine.LayoutSpec(
@@ -425,15 +448,32 @@ struct JSONReaderView: View {
             paragraphSpacing: CGFloat(settings.paragraphSpacing),
             isFirstChapter: viewModel.currentChapterIndex == 0
         )
-        let pages = JSONPaginationEngine.paginate(chapter: chapter, spec: spec)
+        let pages = JSONPaginationEngine.cachedPaginate(chapter: chapter, spec: spec)
         pagedChapters = pages
         if viewModel.pendingLandOnLastPage {
             viewModel.pendingLandOnLastPage = false
             currentPageIndex = max(0, pages.count - 1)
         } else {
-            let targetPage = JSONPaginationEngine.pageIndex(in: pages, containing: anchorBlockId)
+            let targetPage = JSONPaginationEngine.pageIndex(
+                in: pages,
+                containing: anchorBlockId,
+                charOffset: anchorCharOffset,
+                isChineseOffset: settings.readingMode == .zh
+            )
             currentPageIndex = max(0, min(targetPage, pages.count - 1))
         }
+    }
+
+    private func scrollAnchor(forBlockId blockId: String, charOffset: Int?, in chapter: BookChapter) -> UnitPoint {
+        guard let charOffset, charOffset > 0,
+              let block = chapter.blocks.first(where: { $0.id == blockId }) else {
+            return .top
+        }
+        let refLen = max(1, (settings.readingMode == .zh ? block.zh : block.en).utf16.count)
+        let ratio = Double(charOffset) / Double(refLen)
+        if ratio >= 0.65 { return .bottom }
+        if ratio >= 0.28 { return .center }
+        return .top
     }
 
     private func turnToPreviousPage() {
@@ -459,8 +499,8 @@ struct JSONReaderView: View {
     // MARK: - Shared Row & Bars
 
     private func blockRow(block: BookBlock, enUTF16Offset: Int = 0, zhUTF16Offset: Int = 0) -> some View {
-        let rawEnHighlights = annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "en")
-        let rawZhHighlights = annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "zh")
+        let rawEnHighlights = annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "en", format: .json)
+        let rawZhHighlights = annotationStore.highlights(for: viewModel.bookId, blockId: block.id, language: "zh", format: .json)
         let sliceEnHighlights = translateHighlights(rawEnHighlights, offset: enUTF16Offset, sliceLen: (block.en as NSString).length)
         let sliceZhHighlights = translateHighlights(rawZhHighlights, offset: zhUTF16Offset, sliceLen: (block.zh as NSString).length)
 
@@ -595,6 +635,7 @@ struct JSONReaderView: View {
         let chTitle = settings.readingMode == .en ? chapter.title.en : chapter.title.zh
         annotationStore.addHighlight(
             bookId: viewModel.bookId,
+            format: .json,
             chapterIndex: viewModel.currentChapterIndex,
             chapterId: chapter.id,
             chapterTitle: chTitle,

@@ -26,7 +26,7 @@ struct JSONChapterPage: Identifiable, Equatable {
 }
 
 enum JSONPaginationEngine {
-    struct LayoutSpec {
+    struct LayoutSpec: Hashable, Sendable {
         let viewportWidth: CGFloat
         let viewportHeight: CGFloat
         let readingMode: ReadingMode
@@ -36,6 +36,69 @@ enum JSONPaginationEngine {
         let lineSpacingMultiplier: Double
         let paragraphSpacing: CGFloat
         let isFirstChapter: Bool
+    }
+
+    private struct CacheKey: Hashable {
+        let chapterId: String
+        let blockCount: Int
+        let widthBucket: Int
+        let heightBucket: Int
+        let readingMode: ReadingMode
+        let fontFamily: ReaderFontFamily
+        let enSizeTenths: Int
+        let zhSizeTenths: Int
+        let lineSpacingHundredths: Int
+        let paragraphSpacingInt: Int
+        let isFirstChapter: Bool
+    }
+
+    private static let cacheLock = NSLock()
+    private static var cache: [CacheKey: [JSONChapterPage]] = [:]
+    private static var cacheOrder: [CacheKey] = []
+    private static let maxCacheEntries = 24
+
+    static func cachedPaginate(chapter: BookChapter, spec: LayoutSpec) -> [JSONChapterPage] {
+        let key = CacheKey(
+            chapterId: chapter.id,
+            blockCount: chapter.blocks.count,
+            widthBucket: Int(round(spec.viewportWidth / 4)),
+            heightBucket: Int(round(spec.viewportHeight / 4)),
+            readingMode: spec.readingMode,
+            fontFamily: spec.fontFamily,
+            enSizeTenths: Int(round(spec.englishFontSize * 10)),
+            zhSizeTenths: Int(round(spec.chineseFontSize * 10)),
+            lineSpacingHundredths: Int(round(spec.lineSpacingMultiplier * 100)),
+            paragraphSpacingInt: Int(round(spec.paragraphSpacing)),
+            isFirstChapter: spec.isFirstChapter
+        )
+
+        cacheLock.lock()
+        if let hit = cache[key] {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+
+        let computed = paginate(chapter: chapter, spec: spec)
+
+        cacheLock.lock()
+        cache[key] = computed
+        cacheOrder.removeAll { $0 == key }
+        cacheOrder.append(key)
+        if cacheOrder.count > maxCacheEntries {
+            let evicted = cacheOrder.removeFirst()
+            cache.removeValue(forKey: evicted)
+        }
+        cacheLock.unlock()
+
+        return computed
+    }
+
+    static func clearCache() {
+        cacheLock.lock()
+        cache.removeAll()
+        cacheOrder.removeAll()
+        cacheLock.unlock()
     }
 
     static func paginate(chapter: BookChapter, spec: LayoutSpec) -> [JSONChapterPage] {
@@ -106,11 +169,33 @@ enum JSONPaginationEngine {
         return pages.isEmpty ? [JSONChapterPage(index: 0, includesHeader: true, items: [])] : pages
     }
 
-    static func pageIndex(in pages: [JSONChapterPage], containing blockId: String?) -> Int {
+    static func pageIndex(
+        in pages: [JSONChapterPage],
+        containing blockId: String?,
+        charOffset: Int? = nil,
+        isChineseOffset: Bool = false
+    ) -> Int {
         guard let blockId else { return 0 }
-        return pages.firstIndex { page in
-            page.items.contains { $0.block.id == blockId }
-        } ?? 0
+        let matchingIndices = pages.indices.filter { idx in
+            pages[idx].items.contains { $0.block.id == blockId }
+        }
+        guard !matchingIndices.isEmpty else { return 0 }
+        guard let charOffset, charOffset > 0, matchingIndices.count > 1 else {
+            return matchingIndices[0]
+        }
+
+        // Pick the last page whose slice starts at or before charOffset (exact intra-paragraph resume!)
+        var bestPage = matchingIndices[0]
+        for pageIdx in matchingIndices {
+            let slices = pages[pageIdx].items.filter { $0.block.id == blockId }
+            for slice in slices {
+                let sliceStart = isChineseOffset ? slice.zhUTF16Offset : slice.enUTF16Offset
+                if sliceStart <= charOffset {
+                    bestPage = pageIdx
+                }
+            }
+        }
+        return bestPage
     }
 
     /// Splits a very long bilingual paragraph proportionally into N balanced slices at sentence boundaries.

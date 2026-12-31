@@ -14,7 +14,9 @@ final class JSONReaderViewModel {
 
     var currentChapterIndex: Int = 0
     var currentBlockId: String?
+    var currentCharOffset: Int = 0
     var pendingScrollBlockId: String?
+    var pendingCharOffset: Int?
     var pendingLandOnLastPage: Bool = false
     var scrollResetVersion: Int = 0
 
@@ -77,7 +79,12 @@ final class JSONReaderViewModel {
         }
     }
 
-    func selectChapter(at index: Int, scrollTo blockId: String? = nil, landOnLastPage: Bool = false) {
+    func selectChapter(
+        at index: Int,
+        scrollTo blockId: String? = nil,
+        charOffset: Int? = nil,
+        landOnLastPage: Bool = false
+    ) {
         guard index >= 0 && index < chapters.count else { return }
         let isSameChapter = (index == currentChapterIndex)
         currentChapterIndex = index
@@ -86,14 +93,19 @@ final class JSONReaderViewModel {
         let firstBlockId = chapters[index].blocks.first?.id
         if landOnLastPage {
             currentBlockId = chapters[index].blocks.last?.id ?? firstBlockId
+            currentCharOffset = 0
             pendingScrollBlockId = nil
-        } else if let blockId, blockId != firstBlockId {
+            pendingCharOffset = nil
+        } else if let blockId, (blockId != firstBlockId || (charOffset ?? 0) > 0) {
             currentBlockId = blockId
+            currentCharOffset = max(0, charOffset ?? 0)
             pendingScrollBlockId = blockId
+            pendingCharOffset = charOffset
         } else {
             currentBlockId = firstBlockId
-            // Nil means start at true top (y = 0) showing the chapter header & top scrollbar
+            currentCharOffset = 0
             pendingScrollBlockId = nil
+            pendingCharOffset = nil
             if isSameChapter {
                 scrollResetVersion += 1
             }
@@ -111,9 +123,11 @@ final class JSONReaderViewModel {
         selectChapter(at: currentChapterIndex + 1)
     }
 
-    func recordVisibleBlock(_ blockId: String) {
-        guard currentBlockId != blockId else { return }
+    func recordVisibleBlock(_ blockId: String, charOffset: Int = 0) {
+        let clampedOffset = max(0, charOffset)
+        guard currentBlockId != blockId || currentCharOffset != clampedOffset else { return }
         currentBlockId = blockId
+        currentCharOffset = clampedOffset
         persistProgress(debounced: true)
     }
 
@@ -141,16 +155,22 @@ final class JSONReaderViewModel {
             if let bId = saved.blockId,
                sorted[currentChapterIndex].blocks.contains(where: { $0.id == bId }) {
                 currentBlockId = bId
-                // Only scroll down if user was past the first block; otherwise stay cleanly at chapter top
-                pendingScrollBlockId = (bId == firstBlockId) ? nil : bId
+                currentCharOffset = max(0, saved.charOffset ?? 0)
+                let shouldJump = (bId != firstBlockId) || currentCharOffset > 0
+                pendingScrollBlockId = shouldJump ? bId : nil
+                pendingCharOffset = shouldJump ? currentCharOffset : nil
             } else {
                 currentBlockId = firstBlockId
+                currentCharOffset = 0
                 pendingScrollBlockId = nil
+                pendingCharOffset = nil
             }
         } else {
             currentChapterIndex = 0
             currentBlockId = sorted.first?.blocks.first?.id
+            currentCharOffset = 0
             pendingScrollBlockId = nil
+            pendingCharOffset = nil
         }
     }
 
@@ -171,6 +191,7 @@ final class JSONReaderViewModel {
             chapterIndex: currentChapterIndex,
             chapterId: chapter.id,
             blockId: currentBlockId,
+            charOffset: currentCharOffset,
             scrollFraction: inChapterFraction,
             overallFraction: overallProgressFraction,
             lastReadAt: Date()

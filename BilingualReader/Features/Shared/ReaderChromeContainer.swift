@@ -130,7 +130,7 @@ struct AnnotationsSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     private var bookHighlights: [TextHighlight] {
-        annotationStore.highlights(for: bookId)
+        annotationStore.highlights(for: bookId, format: format)
     }
 
     private var bookBookmarks: [BookBookmark] {

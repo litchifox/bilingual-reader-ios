@@ -219,7 +219,7 @@ struct AsciiDocReaderView: View {
                     }
                     ForEach(filteredNodes) { node in
                         let isSpeakingNode = speechManager.isActive && speechManager.currentBlockId == node.id
-                        let nodeHighlights = annotationStore.highlights(for: bookId, blockId: node.id)
+                        let nodeHighlights = annotationStore.highlights(for: bookId, blockId: node.id, format: .asciidoc)
                         VStack(alignment: .leading, spacing: 6) {
                             asciiDocNodeView(node: node, doc: doc)
                             if !nodeHighlights.isEmpty {
@@ -510,7 +510,7 @@ struct AsciiDocReaderView: View {
             highlightColor: palette.highlight,
             tapLookupEnabled: settings.tapWordLookupEnabled,
             theme: settings.theme,
-            highlights: annotationStore.highlights(for: bookId, blockId: nodeId, language: "zh"),
+            highlights: annotationStore.highlights(for: bookId, blockId: nodeId, language: "zh", format: .asciidoc),
             onWordTap: { word in lookupTerm = DictionaryTerm(term: word) },
             onFootnoteTap: { fnId in openFootnote(fnId, in: doc) },
             onBackgroundTap: {
@@ -565,7 +565,7 @@ struct AsciiDocReaderView: View {
                 highlightColor: palette.highlight,
                 tapLookupEnabled: settings.tapWordLookupEnabled,
                 theme: settings.theme,
-                highlights: annotationStore.highlights(for: bookId, blockId: nodeId, language: "en"),
+                highlights: annotationStore.highlights(for: bookId, blockId: nodeId, language: "en", format: .asciidoc),
                 onWordTap: { word in lookupTerm = DictionaryTerm(term: word) },
                 onFootnoteTap: { fnId in openFootnote(fnId, in: doc) },
                 onBackgroundTap: {
@@ -691,6 +691,7 @@ struct AsciiDocReaderView: View {
     ) {
         annotationStore.addHighlight(
             bookId: bookId,
+            format: .asciidoc,
             chapterIndex: 0,
             chapterId: nil,
             chapterTitle: document?.title.isEmpty == false ? document!.title : title,

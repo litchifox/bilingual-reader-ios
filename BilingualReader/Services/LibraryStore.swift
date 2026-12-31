@@ -25,8 +25,11 @@ final class LibraryStore {
 
     var repoConfig: GitHubRepoConfig {
         didSet {
-            // Store token exclusively in Keychain; never persist plaintext token in UserDefaults
-            KeychainStore.save(repoConfig.token, account: Self.keychainTokenAccount)
+            // Store token exclusively in Keychain; surface clear error if Keychain write fails
+            let savedOK = KeychainStore.save(repoConfig.token, account: Self.keychainTokenAccount)
+            if !savedOK && !repoConfig.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                errorMessage = "GitHub Token 保存到系统钥匙串失败，已仅在本次会话内存中生效，请稍后重试。"
+            }
             var sanitized = repoConfig
             sanitized.token = ""
             if let data = try? JSONEncoder().encode(sanitized) {
@@ -48,21 +51,27 @@ final class LibraryStore {
         self.githubService = githubService
 
         var loadedConfig = GitHubRepoConfig()
+        var fallbackMemoryToken: String?
+
         if let data = defaults.data(forKey: Self.repoConfigKey),
            let decoded = try? JSONDecoder().decode(GitHubRepoConfig.self, from: data) {
             loadedConfig = decoded
-            // One-time migration: move any legacy plaintext UserDefaults token into Keychain
+            // One-time migration: only scrub legacy UserDefaults plaintext token AFTER Keychain save succeeds
             let legacyToken = decoded.token.trimmingCharacters(in: .whitespacesAndNewlines)
             if !legacyToken.isEmpty {
-                KeychainStore.save(legacyToken, account: Self.keychainTokenAccount)
-                var scrubbed = decoded
-                scrubbed.token = ""
-                if let cleanData = try? JSONEncoder().encode(scrubbed) {
-                    defaults.set(cleanData, forKey: Self.repoConfigKey)
+                if KeychainStore.save(legacyToken, account: Self.keychainTokenAccount) {
+                    var scrubbed = decoded
+                    scrubbed.token = ""
+                    if let cleanData = try? JSONEncoder().encode(scrubbed) {
+                        defaults.set(cleanData, forKey: Self.repoConfigKey)
+                    }
+                } else {
+                    // Keep legacy token intact for retry on next launch and retain in memory for current session
+                    fallbackMemoryToken = legacyToken
                 }
             }
         }
-        loadedConfig.token = KeychainStore.read(account: Self.keychainTokenAccount) ?? ""
+        loadedConfig.token = KeychainStore.read(account: Self.keychainTokenAccount) ?? fallbackMemoryToken ?? ""
         self.repoConfig = loadedConfig
 
         try? FileManager.default.createDirectory(at: libraryDir, withIntermediateDirectories: true)
@@ -93,6 +102,25 @@ final class LibraryStore {
         guard let rel = book.coverRelativePath else { return nil }
         let url = libraryDir.appendingPathComponent(rel)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    func applyMetadataBackup(_ entries: [BookMetadataBackup]) {
+        var changed = false
+        for entry in entries {
+            if let idx = books.firstIndex(where: { $0.id == entry.bookId || $0.slug == entry.slug }) {
+                if entry.isFavorite && !books[idx].isFavorite {
+                    books[idx].isFavorite = true
+                    changed = true
+                }
+                if !entry.category.isEmpty && books[idx].category.isEmpty {
+                    books[idx].category = entry.category
+                    changed = true
+                }
+            }
+        }
+        if changed {
+            persistCatalog()
+        }
     }
 
     // MARK: - Resolving Local Files

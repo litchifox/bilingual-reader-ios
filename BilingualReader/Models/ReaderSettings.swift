@@ -241,6 +241,34 @@ final class ReaderSettings {
         theme.palette
     }
 
+    func exportSnapshot() -> ReaderSettingsSnapshot {
+        ReaderSettingsSnapshot(
+            readingMode: readingMode,
+            theme: theme,
+            fontFamily: fontFamily,
+            baseFontSize: baseFontSize,
+            enToZhScale: enToZhScale,
+            lineSpacingMultiplier: lineSpacingMultiplier,
+            tapWordLookupEnabled: tapWordLookupEnabled,
+            paragraphSpacing: paragraphSpacing,
+            autoResumeOnLaunch: autoResumeOnLaunch,
+            pageTurnStyle: pageTurnStyle
+        )
+    }
+
+    func applySnapshot(_ snapshot: ReaderSettingsSnapshot) {
+        readingMode = snapshot.readingMode
+        theme = snapshot.theme
+        fontFamily = snapshot.fontFamily
+        baseFontSize = snapshot.baseFontSize
+        enToZhScale = snapshot.enToZhScale
+        lineSpacingMultiplier = snapshot.lineSpacingMultiplier
+        tapWordLookupEnabled = snapshot.tapWordLookupEnabled
+        paragraphSpacing = snapshot.paragraphSpacing
+        autoResumeOnLaunch = snapshot.autoResumeOnLaunch
+        pageTurnStyle = snapshot.pageTurnStyle
+    }
+
     func resetDefaults() {
         let def = ReaderSettingsSnapshot()
         readingMode = def.readingMode

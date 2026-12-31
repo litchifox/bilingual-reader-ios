@@ -486,6 +486,7 @@ final class BilingualReaderTests: XCTestCase {
         let store = AnnotationStore(directory: tempDir)
         store.addHighlight(
             bookId: "b1",
+            format: .epub,
             chapterIndex: 2,
             chapterId: "ch003",
             chapterTitle: "Chapter III",
@@ -498,6 +499,7 @@ final class BilingualReaderTests: XCTestCase {
         )
         store.addHighlight(
             bookId: "b1",
+            format: .pdf,
             chapterIndex: 5,
             chapterId: "page-5",
             chapterTitle: "第 6 页",
@@ -509,10 +511,27 @@ final class BilingualReaderTests: XCTestCase {
             note: "PDF note",
             pdfRects: [[10.0, 20.0, 120.0, 16.0]]
         )
+        store.addHighlight(
+            bookId: "b1",
+            format: .json,
+            chapterIndex: 0,
+            chapterId: "ch0",
+            chapterTitle: "Preface",
+            blockId: "ch0-b1",
+            language: "en",
+            range: NSRange(location: 0, length: 10),
+            color: .yellow,
+            quote: "JSON quote",
+            note: ""
+        )
 
         let reloaded = AnnotationStore(directory: tempDir)
-        XCTAssertEqual(reloaded.highlights(for: "b1", chapterIndex: 2, language: "epub").count, 1)
-        let pdfHLs = reloaded.highlights(for: "b1", chapterIndex: 5, language: "pdf")
+        XCTAssertEqual(reloaded.highlights(for: "b1", format: .json).count, 1)
+        XCTAssertEqual(reloaded.highlights(for: "b1", format: .epub).count, 1)
+        XCTAssertEqual(reloaded.highlights(for: "b1", format: .pdf).count, 1)
+        XCTAssertEqual(reloaded.highlights(for: "b1", format: .asciidoc).count, 0)
+        XCTAssertEqual(reloaded.highlights(for: "b1", chapterIndex: 2, language: "epub", format: .epub).count, 1)
+        let pdfHLs = reloaded.highlights(for: "b1", chapterIndex: 5, language: "pdf", format: .pdf)
         XCTAssertEqual(pdfHLs.count, 1)
         XCTAssertEqual(pdfHLs.first?.pdfRects?.first, [10.0, 20.0, 120.0, 16.0])
 
@@ -545,5 +564,230 @@ final class BilingualReaderTests: XCTestCase {
         XCTAssertEqual(store2.totalSeconds, 1800)
         XCTAssertEqual(store2.currentStreakDays(asOf: today), 3)
         XCTAssertEqual(ReadingStatsStore.formatDuration(3900), "1 小时 5 分")
+    }
+
+    @MainActor
+    func testCrossMidnightReadingStatsSplit() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("midnight-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let start = cal.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 23, minute: 40, second: 0))!
+        let end = cal.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 0, minute: 20, second: 0))!
+
+        let store = ReadingStatsStore(directory: tempDir)
+        store.recordSession(from: start, to: end, bookId: "book-midnight", calendar: cal)
+
+        XCTAssertEqual(store.dailySeconds["2026-12-30"], 1200)
+        XCTAssertEqual(store.dailySeconds["2026-12-31"], 1200)
+        XCTAssertEqual(store.seconds(for: "book-midnight"), 2400)
+        XCTAssertEqual(store.currentStreakDays(asOf: end, calendar: cal), 2)
+    }
+
+    func testIntraParagraphCharOffsetPaginationResume() throws {
+        let url = sampleDirectory.appendingPathComponent("book.json")
+        let data = try Data(contentsOf: url)
+        let book = try JSONDecoder().decode(StructuredBook.self, from: data)
+        let ch1 = book.sortedChapters[1]
+
+        let spec = JSONPaginationEngine.LayoutSpec(
+            viewportWidth: 393,
+            viewportHeight: 680,
+            readingMode: .bilingual,
+            fontFamily: .literaryMixed,
+            englishFontSize: 16.8,
+            chineseFontSize: 17.5,
+            lineSpacingMultiplier: 1.68,
+            paragraphSpacing: 20,
+            isFirstChapter: false
+        )
+
+        JSONPaginationEngine.clearCache()
+        let pages = JSONPaginationEngine.cachedPaginate(chapter: ch1, spec: spec)
+        let slices = pages.flatMap(\.items).filter { $0.block.id == "ch01-b005" }
+        XCTAssertGreaterThanOrEqual(slices.count, 2)
+
+        let firstPage = JSONPaginationEngine.pageIndex(in: pages, containing: "ch01-b005", charOffset: 0)
+        let secondSliceOffset = slices[1].enUTF16Offset
+        let resumedPage = JSONPaginationEngine.pageIndex(in: pages, containing: "ch01-b005", charOffset: secondSliceOffset + 5)
+        XCTAssertGreaterThan(resumedPage, firstPage)
+    }
+
+    @MainActor
+    func testOfflineBackupExportAndSmartMergeRestore() throws {
+        let dir1 = FileManager.default.temporaryDirectory.appendingPathComponent("bk-src-\(UUID().uuidString)")
+        let dir2 = FileManager.default.temporaryDirectory.appendingPathComponent("bk-dst-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir1, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dir2, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: dir1)
+            try? FileManager.default.removeItem(at: dir2)
+        }
+
+        let suite1 = UserDefaults(suiteName: "test.bk.src.\(UUID().uuidString)")!
+        let suite2 = UserDefaults(suiteName: "test.bk.dst.\(UUID().uuidString)")!
+
+        let lib1 = LibraryStore(documentsDirectory: dir1, defaults: suite1)
+        let set1 = ReaderSettings(defaults: suite1)
+        let prog1 = ProgressStore(directory: dir1)
+        let ann1 = AnnotationStore(directory: dir1)
+        let stat1 = ReadingStatsStore(directory: dir1)
+
+        set1.baseFontSize = 20.5
+        set1.pageTurnStyle = .paged
+        if let sampleId = lib1.books.first?.id {
+            lib1.toggleFavorite(bookId: sampleId)
+            lib1.setCategory("经典哲学", for: sampleId)
+            prog1.save(
+                ReadingProgress(
+                    bookId: sampleId,
+                    format: .json,
+                    chapterIndex: 4,
+                    chapterId: "04-boredom-and-excitement",
+                    blockId: "ch04-b003",
+                    charOffset: 240,
+                    scrollFraction: 0.5,
+                    overallFraction: 0.28,
+                    lastReadAt: Date()
+                )
+            )
+            ann1.addHighlight(
+                bookId: sampleId,
+                format: .json,
+                chapterIndex: 4,
+                chapterId: "04-boredom-and-excitement",
+                chapterTitle: "第四章",
+                blockId: "ch04-b003",
+                language: "en",
+                range: NSRange(location: 10, length: 22),
+                color: .blue,
+                quote: "Boredom is a vital problem",
+                note: "重要观点"
+            )
+            stat1.record(seconds: 720, bookId: sampleId)
+        }
+
+        let backupData = try BackupService.encodeBackupData(
+            libraryStore: lib1,
+            settings: set1,
+            progressStore: prog1,
+            annotationStore: ann1,
+            statsStore: stat1
+        )
+        // Verify Token is never leaked into exported backup JSON
+        let backupJSONString = String(data: backupData, encoding: .utf8) ?? ""
+        XCTAssertFalse(backupJSONString.contains("ghp_"))
+
+        // Restore into a fresh destination environment
+        let lib2 = LibraryStore(documentsDirectory: dir2, defaults: suite2)
+        let set2 = ReaderSettings(defaults: suite2)
+        let prog2 = ProgressStore(directory: dir2)
+        let ann2 = AnnotationStore(directory: dir2)
+        let stat2 = ReadingStatsStore(directory: dir2)
+
+        let summary = try BackupService.restore(
+            from: backupData,
+            libraryStore: lib2,
+            settings: set2,
+            progressStore: prog2,
+            annotationStore: ann2,
+            statsStore: stat2,
+            replace: false
+        )
+
+        XCTAssertEqual(set2.baseFontSize, 20.5)
+        XCTAssertEqual(set2.pageTurnStyle, .paged)
+        XCTAssertEqual(summary.highlightCount, 1)
+        XCTAssertEqual(stat2.totalSeconds, 720)
+        if let sampleId = lib2.books.first?.id {
+            XCTAssertEqual(prog2.progress(for: sampleId, format: .json)?.charOffset, 240)
+            XCTAssertEqual(lib2.books.first?.isFavorite, true)
+        }
+    }
+
+    func testLargeBookPerformanceAndPaginationCache() throws {
+        // Synthesize a 50-chapter, 1500-block (~450k-word scale) bilingual book to benchmark search & pagination
+        let sampleEn = "Human beings ought to be happy in the modern world, yet anxiety and distraction often erode zest. "
+        let longEn = String(repeating: sampleEn, count: 14)
+        let sampleZh = "在现代世界里，人理应感到幸福，但焦虑与分心往往侵蚀了生活的兴致。"
+        let longZh = String(repeating: sampleZh, count: 14)
+
+        var chapters: [BookChapter] = []
+        chapters.reserveCapacity(50)
+        for ch in 0..<50 {
+            var blocks: [BookBlock] = []
+            blocks.reserveCapacity(30)
+            for b in 0..<30 {
+                let marker = (ch == 42 && b == 15) ? "NeedleQuantumPhrase " : ""
+                blocks.append(
+                    BookBlock(
+                        id: "c\(ch)-b\(b)",
+                        type: .paragraph,
+                        en: marker + longEn,
+                        zh: longZh
+                    )
+                )
+            }
+            chapters.append(
+                BookChapter(
+                    id: "ch-\(ch)",
+                    order: ch,
+                    partId: nil,
+                    title: BilingualText(en: "Chapter \(ch + 1)", zh: "第 \(ch + 1) 章"),
+                    blocks: blocks
+                )
+            )
+        }
+
+        let syntheticJSON: [String: Any] = [
+            "schemaVersion": "1.0",
+            "id": "large-bench-book",
+            "title": ["en": "Large Benchmark Book", "zh": "大书压测样本"],
+            "author": ["en": "Benchmark", "zh": "压测"],
+            "parts": [],
+            "chapters": try JSONSerialization.jsonObject(with: try JSONEncoder().encode(chapters)),
+            "footnotes": [:]
+        ]
+        let rawData = try JSONSerialization.data(withJSONObject: syntheticJSON)
+        let decodeStart = Date()
+        let decoded = try JSONDecoder().decode(StructuredBook.self, from: rawData)
+        let decodeElapsed = Date().timeIntervalSince(decodeStart)
+        XCTAssertEqual(decoded.chapters.count, 50)
+        XCTAssertLessThan(decodeElapsed, 2.0)
+
+        let searchStart = Date()
+        let hits = BookSearchEngine.search(in: decoded, query: "NeedleQuantumPhrase")
+        let searchElapsed = Date().timeIntervalSince(searchStart)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertEqual(hits.first?.chapterIndex, 42)
+        XCTAssertLessThan(searchElapsed, 2.0)
+
+        // Verify pagination cache speedup on a 30-block dense chapter
+        let spec = JSONPaginationEngine.LayoutSpec(
+            viewportWidth: 393,
+            viewportHeight: 680,
+            readingMode: .bilingual,
+            fontFamily: .literaryMixed,
+            englishFontSize: 16.8,
+            chineseFontSize: 17.5,
+            lineSpacingMultiplier: 1.68,
+            paragraphSpacing: 20,
+            isFirstChapter: false
+        )
+        JSONPaginationEngine.clearCache()
+        let coldStart = Date()
+        let pagesCold = JSONPaginationEngine.cachedPaginate(chapter: decoded.chapters[0], spec: spec)
+        let coldTime = Date().timeIntervalSince(coldStart)
+
+        let warmStart = Date()
+        let pagesWarm = JSONPaginationEngine.cachedPaginate(chapter: decoded.chapters[0], spec: spec)
+        let warmTime = Date().timeIntervalSince(warmStart)
+
+        XCTAssertEqual(pagesCold.count, pagesWarm.count)
+        XCTAssertGreaterThan(pagesCold.count, 30)
+        XCTAssertLessThan(coldTime, 3.0)
+        XCTAssertLessThan(warmTime, 0.05)
     }
 }

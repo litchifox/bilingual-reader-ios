@@ -18,6 +18,7 @@ struct EPUBReaderView: View {
     @State private var pendingNoteSelection: WebTextSelection?
     @State private var showPendingNoteSheet = false
     @State private var editingHighlight: TextHighlight?
+    @State private var pendingScrollToHighlightId: UUID?
 
     init(
         bookId: String,
@@ -74,9 +75,14 @@ struct EPUBReaderView: View {
                     webHighlights: annotationStore.highlights(
                         for: viewModel.bookId,
                         chapterIndex: viewModel.currentSpineIndex,
-                        language: "epub"
+                        language: "epub",
+                        format: .epub
                     ),
                     clearSelectionToken: clearSelectionToken,
+                    pendingHighlightId: pendingScrollToHighlightId,
+                    onHighlightScrollHandled: {
+                        pendingScrollToHighlightId = nil
+                    },
                     initialScrollFraction: viewModel.initialScrollFraction,
                     pendingAnchorId: nil,
                     onAnchorHandled: {},
@@ -178,6 +184,7 @@ struct EPUBReaderView: View {
                         onHighlight: { color in
                             annotationStore.addHighlight(
                                 bookId: viewModel.bookId,
+                                format: .epub,
                                 chapterIndex: viewModel.currentSpineIndex,
                                 chapterId: viewModel.currentSpineItem?.id,
                                 chapterTitle: viewModel.currentTOCTitle,
@@ -251,7 +258,10 @@ struct EPUBReaderView: View {
                     viewModel.goToSpine(index: bm.chapterIndex)
                 },
                 onJumpToHighlight: { hl in
-                    viewModel.goToSpine(index: hl.chapterIndex)
+                    pendingScrollToHighlightId = hl.id
+                    if hl.chapterIndex != viewModel.currentSpineIndex {
+                        viewModel.goToSpine(index: hl.chapterIndex)
+                    }
                 }
             )
         }
@@ -260,6 +270,7 @@ struct EPUBReaderView: View {
                 NoteEditorSheet(quote: sel.text) { color, note in
                     annotationStore.addHighlight(
                         bookId: viewModel.bookId,
+                        format: .epub,
                         chapterIndex: viewModel.currentSpineIndex,
                         chapterId: viewModel.currentSpineItem?.id,
                         chapterTitle: viewModel.currentTOCTitle,

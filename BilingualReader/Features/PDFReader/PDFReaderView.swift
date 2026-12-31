@@ -29,6 +29,9 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
     let isPagedHorizontal: Bool
     let theme: ReaderTheme
     let activeSearchSelection: PDFSelection?
+    let searchJumpTrigger: Int
+    let highlightJumpTarget: (pageIndex: Int, rect: CGRect)?
+    let highlightJumpTrigger: Int
     let highlights: [TextHighlight]
     let clearSelectionTrigger: Int
     let onPageChanged: (Int) -> Void
@@ -72,6 +75,8 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
 
         context.coordinator.pdfView = pdfView
         context.coordinator.lastJumpTrigger = pageJumpTrigger
+        context.coordinator.lastSearchJumpTrigger = searchJumpTrigger
+        context.coordinator.lastHighlightJumpTrigger = highlightJumpTrigger
         context.coordinator.lastPagedHorizontal = isPagedHorizontal
         context.coordinator.lastClearSelectionTrigger = clearSelectionTrigger
         context.coordinator.syncHighlights(highlights, theme: theme, on: document)
@@ -109,9 +114,20 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
             }
         }
 
-        if let selection = activeSearchSelection {
-            pdfView.setCurrentSelection(selection, animate: true)
-            pdfView.go(to: selection)
+        if coordinator.lastSearchJumpTrigger != searchJumpTrigger {
+            coordinator.lastSearchJumpTrigger = searchJumpTrigger
+            if let selection = activeSearchSelection {
+                pdfView.setCurrentSelection(selection, animate: true)
+                pdfView.go(to: selection)
+            }
+        }
+
+        if coordinator.lastHighlightJumpTrigger != highlightJumpTrigger {
+            coordinator.lastHighlightJumpTrigger = highlightJumpTrigger
+            if let target = highlightJumpTarget,
+               let page = document.page(at: max(0, min(target.pageIndex, document.pageCount - 1))) {
+                pdfView.go(to: target.rect, on: page)
+            }
         }
     }
 
@@ -123,6 +139,8 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
         var parent: PDFKitViewRepresentable
         weak var pdfView: PDFView?
         var lastJumpTrigger: Int = 0
+        var lastSearchJumpTrigger: Int = 0
+        var lastHighlightJumpTrigger: Int = 0
         var lastPagedHorizontal: Bool = false
         var lastClearSelectionTrigger: Int = 0
         private var lastSyncedSignature: String = ""
@@ -254,6 +272,9 @@ struct PDFReaderView: View {
     @State private var searchQuery = ""
     @State private var searchHits: [PDFSearchHit] = []
     @State private var activeSearchSelection: PDFSelection?
+    @State private var searchJumpTrigger: Int = 0
+    @State private var highlightJumpTarget: (pageIndex: Int, rect: CGRect)?
+    @State private var highlightJumpTrigger: Int = 0
     @State private var currentPDFSelection: PDFSelectionPayload?
     @State private var clearSelectionTrigger: Int = 0
     @State private var pendingNoteSelection: PDFSelectionPayload?
@@ -286,7 +307,10 @@ struct PDFReaderView: View {
                     isPagedHorizontal: isPagedHorizontal,
                     theme: settings.theme,
                     activeSearchSelection: activeSearchSelection,
-                    highlights: annotationStore.highlights(for: bookId),
+                    searchJumpTrigger: searchJumpTrigger,
+                    highlightJumpTarget: highlightJumpTarget,
+                    highlightJumpTrigger: highlightJumpTrigger,
+                    highlights: annotationStore.highlights(for: bookId, format: .pdf),
                     clearSelectionTrigger: clearSelectionTrigger,
                     onPageChanged: { idx in
                         if currentPageIndex != idx {
@@ -372,6 +396,7 @@ struct PDFReaderView: View {
                         onHighlight: { color in
                             annotationStore.addHighlight(
                                 bookId: bookId,
+                                format: .pdf,
                                 chapterIndex: sel.pageIndex,
                                 chapterId: "page-\(sel.pageIndex)",
                                 chapterTitle: "\(title) · 第 \(sel.pageIndex + 1) 页",
@@ -479,6 +504,11 @@ struct PDFReaderView: View {
                 },
                 onJumpToHighlight: { hl in
                     jumpToPage(hl.chapterIndex)
+                    if let firstRect = hl.pdfRects?.first, firstRect.count == 4 {
+                        let rect = CGRect(x: firstRect[0], y: firstRect[1], width: firstRect[2], height: firstRect[3])
+                        highlightJumpTarget = (hl.chapterIndex, rect)
+                        highlightJumpTrigger += 1
+                    }
                 }
             )
         }
@@ -487,6 +517,7 @@ struct PDFReaderView: View {
                 NoteEditorSheet(quote: sel.quote) { color, note in
                     annotationStore.addHighlight(
                         bookId: bookId,
+                        format: .pdf,
                         chapterIndex: sel.pageIndex,
                         chapterId: "page-\(sel.pageIndex)",
                         chapterTitle: "\(title) · 第 \(sel.pageIndex + 1) 页",
@@ -532,7 +563,11 @@ struct PDFReaderView: View {
                         List(searchHits) { hit in
                             Button {
                                 activeSearchSelection = hit.selection
-                                jumpToPage(hit.pageIndex)
+                                currentPageIndex = hit.pageIndex
+                                searchJumpTrigger += 1
+                                if let doc = document {
+                                    saveProgress(pageIndex: hit.pageIndex, total: doc.pageCount)
+                                }
                                 showSearch = false
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {

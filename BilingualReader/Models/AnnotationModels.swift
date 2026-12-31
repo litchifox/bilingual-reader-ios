@@ -85,11 +85,12 @@ struct BookBookmark: Codable, Identifiable, Hashable, Sendable {
 struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
     let id: UUID
     let bookId: String
+    let format: BookFormat
     let chapterIndex: Int
     let chapterId: String?
     let chapterTitle: String
     let blockId: String
-    let language: String // "en" or "zh"
+    let language: String // "en", "zh", "epub", "pdf"
     let utf16Start: Int
     let utf16Length: Int
     var color: HighlightColor
@@ -99,9 +100,15 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
     let createdAt: Date
     var updatedAt: Date
 
+    enum CodingKeys: String, CodingKey {
+        case id, bookId, format, chapterIndex, chapterId, chapterTitle, blockId
+        case language, utf16Start, utf16Length, color, quote, note, pdfRects, createdAt, updatedAt
+    }
+
     init(
         id: UUID = UUID(),
         bookId: String,
+        format: BookFormat = .json,
         chapterIndex: Int,
         chapterId: String?,
         chapterTitle: String,
@@ -118,6 +125,7 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
     ) {
         self.id = id
         self.bookId = bookId
+        self.format = format
         self.chapterIndex = chapterIndex
         self.chapterId = chapterId
         self.chapterTitle = chapterTitle
@@ -131,6 +139,34 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
         self.pdfRects = pdfRects
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        bookId = try c.decode(String.self, forKey: .bookId)
+        language = try c.decode(String.self, forKey: .language)
+        if let decodedFormat = try c.decodeIfPresent(BookFormat.self, forKey: .format) {
+            format = decodedFormat
+        } else {
+            switch language {
+            case "epub": format = .epub
+            case "pdf": format = .pdf
+            default: format = .json
+            }
+        }
+        chapterIndex = try c.decode(Int.self, forKey: .chapterIndex)
+        chapterId = try c.decodeIfPresent(String.self, forKey: .chapterId)
+        chapterTitle = try c.decode(String.self, forKey: .chapterTitle)
+        blockId = try c.decode(String.self, forKey: .blockId)
+        utf16Start = try c.decode(Int.self, forKey: .utf16Start)
+        utf16Length = try c.decode(Int.self, forKey: .utf16Length)
+        color = try c.decode(HighlightColor.self, forKey: .color)
+        quote = try c.decode(String.self, forKey: .quote)
+        note = try c.decode(String.self, forKey: .note)
+        pdfRects = try c.decodeIfPresent([[Double]].self, forKey: .pdfRects)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
     }
 
     var nsRange: NSRange {

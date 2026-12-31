@@ -30,6 +30,8 @@ struct ReaderWebView: UIViewRepresentable {
     var pageCommandDelta: Int = 0
     var webHighlights: [TextHighlight] = []
     var clearSelectionToken: Int = 0
+    var pendingHighlightId: UUID? = nil
+    var onHighlightScrollHandled: (() -> Void)? = nil
     let initialScrollFraction: Double
     let pendingAnchorId: String?
     let onAnchorHandled: () -> Void
@@ -76,6 +78,12 @@ struct ReaderWebView: UIViewRepresentable {
         if coordinator.isPageReady {
             coordinator.applyStyleSettings(to: webView)
             coordinator.applyWebHighlights(to: webView)
+            if let hlId = pendingHighlightId {
+                coordinator.scrollToHighlight(hlId, in: webView)
+                DispatchQueue.main.async {
+                    onHighlightScrollHandled?()
+                }
+            }
             if coordinator.lastClearSelectionToken != clearSelectionToken {
                 coordinator.lastClearSelectionToken = clearSelectionToken
                 webView.evaluateJavaScript("window.getSelection()?.removeAllRanges();", completionHandler: nil)
@@ -144,7 +152,13 @@ struct ReaderWebView: UIViewRepresentable {
                     restoreScroll(fraction: parent.initialScrollFraction, in: webView)
                 }
             case .epubChapter(_, _, let fragment):
-                if let fragment, !fragment.isEmpty {
+                if let hlId = parent.pendingHighlightId {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self, weak webView] in
+                        guard let self, let webView else { return }
+                        self.scrollToHighlight(hlId, in: webView)
+                        self.parent.onHighlightScrollHandled?()
+                    }
+                } else if let fragment, !fragment.isEmpty {
                     scrollToAnchor(fragment, in: webView)
                 } else if !didRestoreInitialScroll && parent.initialScrollFraction > 0.005 {
                     didRestoreInitialScroll = true
@@ -353,6 +367,12 @@ struct ReaderWebView: UIViewRepresentable {
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
 
+        func scrollToHighlight(_ id: UUID, in webView: WKWebView) {
+            let escaped = id.uuidString.replacingOccurrences(of: "'", with: "\\'")
+            let js = "if (typeof window.__scrollToHighlight === 'function') { window.__scrollToHighlight('\(escaped)'); }"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+
         func scrollToAnchor(_ anchor: String, in webView: WKWebView) {
             let escaped = anchor.replacingOccurrences(of: "'", with: "\\'")
             let js = """
@@ -504,6 +524,23 @@ struct ReaderWebView: UIViewRepresentable {
                     try { r.surroundContents(mark); } catch (err) {}
                   }
                 });
+              };
+              window.__scrollToHighlight = function(id) {
+                var el = document.querySelector('mark.__br_hl[data-hl-id="' + id + '"]');
+                if (!el) return;
+                if (window.__isPagedMode) {
+                  var w = Math.max(1, window.innerWidth);
+                  var rect = el.getBoundingClientRect();
+                  var absX = rect.left + window.scrollX;
+                  var targetPage = Math.max(0, Math.floor(absX / w));
+                  window.scrollTo({ left: targetPage * w, top: 0, behavior: 'smooth' });
+                  setTimeout(window.__reportPageInfo, 180);
+                } else {
+                  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+                var prevOutline = el.style.outline;
+                el.style.outline = '2px solid rgba(0, 122, 255, 0.75)';
+                setTimeout(function() { el.style.outline = prevOutline; }, 900);
               };
               document.addEventListener('click', function(e) {
                 var hlEl = e.target && e.target.closest ? e.target.closest('mark.__br_hl') : null;

@@ -92,6 +92,42 @@ final class ProgressStore {
         persistLastSession()
     }
 
+    func exportSnapshot() -> (items: [String: ReadingProgress], lastSession: LastOpenedSession?) {
+        flush()
+        return (items, lastOpenedSession)
+    }
+
+    func applyBackup(items backupItems: [String: ReadingProgress], lastSession: LastOpenedSession?, replace: Bool) {
+        if replace {
+            items = backupItems
+            lastOpenedSession = lastSession
+        } else {
+            for (k, incoming) in backupItems {
+                if let existing = items[k] {
+                    if incoming.lastReadAt > existing.lastReadAt {
+                        items[k] = incoming
+                    }
+                } else {
+                    items[k] = incoming
+                }
+            }
+            if let incomingSession = lastSession {
+                if let current = lastOpenedSession {
+                    if incomingSession.openedAt > current.openedAt {
+                        lastOpenedSession = incomingSession
+                    }
+                } else {
+                    lastOpenedSession = incomingSession
+                }
+            }
+        }
+        pendingPersistTask?.cancel()
+        pendingPersistTask = nil
+        hasDirtyState = false
+        persist()
+        persistLastSession()
+    }
+
     func removeAll(for bookId: String) {
         let keysToRemove = items.keys.filter { $0.hasPrefix("\(bookId)::") }
         for k in keysToRemove {

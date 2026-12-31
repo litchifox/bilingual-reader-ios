@@ -6,9 +6,32 @@ struct ReadingProgress: Codable, Equatable, Sendable {
     var chapterIndex: Int
     var chapterId: String?
     var blockId: String?
+    var charOffset: Int?
     var scrollFraction: Double
     var overallFraction: Double
     var lastReadAt: Date
+
+    init(
+        bookId: String,
+        format: BookFormat,
+        chapterIndex: Int,
+        chapterId: String?,
+        blockId: String?,
+        charOffset: Int? = nil,
+        scrollFraction: Double,
+        overallFraction: Double,
+        lastReadAt: Date
+    ) {
+        self.bookId = bookId
+        self.format = format
+        self.chapterIndex = chapterIndex
+        self.chapterId = chapterId
+        self.blockId = blockId
+        self.charOffset = charOffset
+        self.scrollFraction = scrollFraction
+        self.overallFraction = overallFraction
+        self.lastReadAt = lastReadAt
+    }
 
     var percentText: String {
         let pct = Int(round(max(0, min(1, overallFraction)) * 100))

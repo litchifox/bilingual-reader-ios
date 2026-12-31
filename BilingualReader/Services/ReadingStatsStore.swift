@@ -10,7 +10,7 @@ struct DailyReadingStat: Identifiable, Equatable, Sendable {
     var minutes: Int { seconds / 60 }
 }
 
-private struct ReadingStatsArchive: Codable {
+struct ReadingStatsArchive: Codable, Equatable, Sendable {
     var dailySeconds: [String: Int]
     var bookSeconds: [String: Int]
 }
@@ -57,18 +57,47 @@ final class ReadingStatsStore {
         sessionStartedAt = now
     }
 
-    func endSession(now: Date = Date()) {
+    func endSession(now: Date = Date(), calendar: Calendar = .current) {
         guard let bookId = activeBookId, let start = sessionStartedAt else {
             activeBookId = nil
             sessionStartedAt = nil
             return
         }
-        let elapsed = Int(now.timeIntervalSince(start))
         activeBookId = nil
         sessionStartedAt = nil
-        // Ignore tiny accidental opens (< 2s) or anomalous sleep spans (> 6h)
-        guard elapsed >= 2 else { return }
-        record(seconds: min(elapsed, 6 * 3600), bookId: bookId, on: now)
+        recordSession(from: start, to: now, bookId: bookId, calendar: calendar)
+    }
+
+    /// Splits reading time accurately across calendar midnight boundaries so late-night sessions
+    /// credit both yesterday and today properly.
+    func recordSession(from start: Date, to end: Date, bookId: String, calendar: Calendar = .current) {
+        let rawElapsed = Int(end.timeIntervalSince(start))
+        // Ignore accidental opens (< 2s) and cap anomalous sleep spans at 6h
+        guard rawElapsed >= 2 else { return }
+        let cappedEnd = rawElapsed > 6 * 3600 ? start.addingTimeInterval(6 * 3600) : end
+
+        var cursor = start
+        var totalRecorded = 0
+
+        while cursor < cappedEnd {
+            let dayStart = calendar.startOfDay(for: cursor)
+            guard let nextDayStart = calendar.date(byAdding: .day, value: 1, to: dayStart) else {
+                break
+            }
+            let sliceEnd = min(cappedEnd, nextDayStart)
+            let sliceSeconds = Int(sliceEnd.timeIntervalSince(cursor))
+            if sliceSeconds > 0 {
+                let key = Self.dayKey(for: cursor, calendar: calendar)
+                dailySeconds[key, default: 0] += sliceSeconds
+                totalRecorded += sliceSeconds
+            }
+            cursor = sliceEnd
+        }
+
+        if totalRecorded > 0 {
+            bookSeconds[bookId, default: 0] += totalRecorded
+            persist()
+        }
     }
 
     func record(seconds: Int, bookId: String, on date: Date = Date()) {
@@ -79,12 +108,42 @@ final class ReadingStatsStore {
         persist()
     }
 
+    // MARK: - Backup & Restore
+
+    func exportArchive() -> ReadingStatsArchive {
+        ReadingStatsArchive(dailySeconds: dailySeconds, bookSeconds: bookSeconds)
+    }
+
+    func applyBackup(_ archive: ReadingStatsArchive, replace: Bool) {
+        if replace {
+            dailySeconds = archive.dailySeconds
+            bookSeconds = archive.bookSeconds
+        } else {
+            for (day, secs) in archive.dailySeconds {
+                dailySeconds[day] = max(dailySeconds[day, default: 0], secs)
+            }
+            for (bookId, secs) in archive.bookSeconds {
+                bookSeconds[bookId] = max(bookSeconds[bookId, default: 0], secs)
+            }
+        }
+        persist()
+    }
+
     // MARK: - Derived Metrics
 
     var todaySeconds: Int {
-        let key = Self.dayKey(for: Date())
-        let activeExtra = activeElapsedSeconds
-        return dailySeconds[key, default: 0] + activeExtra
+        todaySeconds(asOf: Date())
+    }
+
+    func todaySeconds(asOf now: Date, calendar: Calendar = .current) -> Int {
+        let key = Self.dayKey(for: now, calendar: calendar)
+        var extra = 0
+        if let start = sessionStartedAt, now > start {
+            let todayStart = calendar.startOfDay(for: now)
+            let effectiveStart = max(start, todayStart)
+            extra = max(0, min(6 * 3600, Int(now.timeIntervalSince(effectiveStart))))
+        }
+        return dailySeconds[key, default: 0] + extra
     }
 
     var totalSeconds: Int {
@@ -101,23 +160,21 @@ final class ReadingStatsStore {
         return base + extra
     }
 
-    func currentStreakDays(asOf referenceDate: Date = Date()) -> Int {
-        let cal = Calendar.current
+    func currentStreakDays(asOf referenceDate: Date = Date(), calendar: Calendar = .current) -> Int {
         var streak = 0
-        var cursor = cal.startOfDay(for: referenceDate)
+        var cursor = calendar.startOfDay(for: referenceDate)
 
-        // Allow today to be 0 if user read yesterday (streak still alive today)
-        let todayKey = Self.dayKey(for: cursor)
+        let todayKey = Self.dayKey(for: cursor, calendar: calendar)
         if dailySeconds[todayKey, default: 0] == 0 {
-            guard let yesterday = cal.date(byAdding: .day, value: -1, to: cursor) else { return 0 }
+            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: cursor) else { return 0 }
             cursor = yesterday
         }
 
         while true {
-            let key = Self.dayKey(for: cursor)
+            let key = Self.dayKey(for: cursor, calendar: calendar)
             if dailySeconds[key, default: 0] > 0 {
                 streak += 1
-                guard let prev = cal.date(byAdding: .day, value: -1, to: cursor) else { break }
+                guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
                 cursor = prev
             } else {
                 break
@@ -126,12 +183,11 @@ final class ReadingStatsStore {
         return streak
     }
 
-    func last7Days(asOf referenceDate: Date = Date()) -> [DailyReadingStat] {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: referenceDate)
+    func last7Days(asOf referenceDate: Date = Date(), calendar: Calendar = .current) -> [DailyReadingStat] {
+        let today = calendar.startOfDay(for: referenceDate)
         return (0..<7).reversed().compactMap { offset in
-            guard let date = cal.date(byAdding: .day, value: -offset, to: today) else { return nil }
-            let key = Self.dayKey(for: date)
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            let key = Self.dayKey(for: date, calendar: calendar)
             let secs = dailySeconds[key, default: 0]
             return DailyReadingStat(dayKey: key, label: Self.shortDayFormatter.string(from: date), seconds: secs)
         }
@@ -155,8 +211,12 @@ final class ReadingStatsStore {
         return max(0, min(6 * 3600, Int(Date().timeIntervalSince(start))))
     }
 
-    static func dayKey(for date: Date) -> String {
-        dayFormatter.string(from: date)
+    static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        if let y = comps.year, let m = comps.month, let d = comps.day {
+            return String(format: "%04d-%02d-%02d", y, m, d)
+        }
+        return dayFormatter.string(from: date)
     }
 
     private func load() {

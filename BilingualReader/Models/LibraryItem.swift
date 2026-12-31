@@ -117,6 +117,71 @@ struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
     var enWords: Int?
     var zhChars: Int?
     var updatedAt: Date
+    var isFavorite: Bool
+    var category: String
+    var coverRelativePath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, slug, titleEn, titleZh, authorEn, authorZh, edition, source
+        case assets, chapterCount, enWords, zhChars, updatedAt
+        case isFavorite, category, coverRelativePath
+    }
+
+    init(
+        id: String,
+        slug: String,
+        titleEn: String,
+        titleZh: String,
+        authorEn: String,
+        authorZh: String,
+        edition: String?,
+        source: BookSource,
+        assets: [BookFormat: BookAssetRef],
+        chapterCount: Int?,
+        enWords: Int?,
+        zhChars: Int?,
+        updatedAt: Date,
+        isFavorite: Bool = false,
+        category: String = "",
+        coverRelativePath: String? = nil
+    ) {
+        self.id = id
+        self.slug = slug
+        self.titleEn = titleEn
+        self.titleZh = titleZh
+        self.authorEn = authorEn
+        self.authorZh = authorZh
+        self.edition = edition
+        self.source = source
+        self.assets = assets
+        self.chapterCount = chapterCount
+        self.enWords = enWords
+        self.zhChars = zhChars
+        self.updatedAt = updatedAt
+        self.isFavorite = isFavorite
+        self.category = category
+        self.coverRelativePath = coverRelativePath
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        slug = try c.decode(String.self, forKey: .slug)
+        titleEn = try c.decode(String.self, forKey: .titleEn)
+        titleZh = try c.decode(String.self, forKey: .titleZh)
+        authorEn = try c.decode(String.self, forKey: .authorEn)
+        authorZh = try c.decode(String.self, forKey: .authorZh)
+        edition = try c.decodeIfPresent(String.self, forKey: .edition)
+        source = try c.decode(BookSource.self, forKey: .source)
+        assets = try c.decode([BookFormat: BookAssetRef].self, forKey: .assets)
+        chapterCount = try c.decodeIfPresent(Int.self, forKey: .chapterCount)
+        enWords = try c.decodeIfPresent(Int.self, forKey: .enWords)
+        zhChars = try c.decodeIfPresent(Int.self, forKey: .zhChars)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
+        coverRelativePath = try c.decodeIfPresent(String.self, forKey: .coverRelativePath)
+    }
 
     var displayTitle: String {
         if !titleZh.isEmpty { return titleZh }

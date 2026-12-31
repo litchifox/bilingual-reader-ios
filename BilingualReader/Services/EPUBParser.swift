@@ -23,6 +23,7 @@ struct EPUBPackage: Sendable {
     let language: String
     let rootURL: URL
     let opfDirectoryURL: URL
+    let coverImageURL: URL?
     let spine: [EPUBSpineItem]
     let toc: [EPUBTOCItem]
 
@@ -147,6 +148,19 @@ enum EPUBParser {
             }
         }
 
+        // 4. Resolve optional cover image from manifest (EPUB 3 cover-image property or EPUB 2 meta cover)
+        var coverURL: URL?
+        if let epub3Cover = opfDelegate.manifest.values.first(where: { $0.properties.contains("cover-image") }) {
+            let href = epub3Cover.href.removingPercentEncoding ?? epub3Cover.href
+            let candidate = opfDir.appendingPathComponent(href).standardizedFileURL
+            if fm.fileExists(atPath: candidate.path) { coverURL = candidate }
+        } else if let coverId = opfDelegate.coverMetaId,
+                  let coverItem = opfDelegate.manifest[coverId] {
+            let href = coverItem.href.removingPercentEncoding ?? coverItem.href
+            let candidate = opfDir.appendingPathComponent(href).standardizedFileURL
+            if fm.fileExists(atPath: candidate.path) { coverURL = candidate }
+        }
+
         let title = opfDelegate.title.isEmpty ? epubURL.deletingPathExtension().lastPathComponent : opfDelegate.title
         return EPUBPackage(
             title: title,
@@ -154,6 +168,7 @@ enum EPUBParser {
             language: opfDelegate.language,
             rootURL: extractedRoot,
             opfDirectoryURL: opfDir,
+            coverImageURL: coverURL,
             spine: spineItems,
             toc: tocItems
         )
@@ -251,6 +266,7 @@ private final class OPFXMLDelegate: NSObject, XMLParserDelegate {
     var title = ""
     var creator = ""
     var language = ""
+    var coverMetaId: String?
     var manifest: [String: ManifestEntry] = [:]
     var spineIdRefs: [String] = []
 
@@ -274,6 +290,11 @@ private final class OPFXMLDelegate: NSObject, XMLParserDelegate {
             let mediaType = attributeDict["media-type"] ?? ""
             let props = Set((attributeDict["properties"] ?? "").split(separator: " ").map(String.init))
             manifest[id] = ManifestEntry(id: id, href: href, mediaType: mediaType, properties: props)
+        } else if local == "meta",
+                  attributeDict["name"]?.lowercased() == "cover",
+                  let content = attributeDict["content"],
+                  !content.isEmpty {
+            coverMetaId = content
         } else if local == "itemref",
                   let idref = attributeDict["idref"],
                   attributeDict["linear"] != "no" {

@@ -16,6 +16,12 @@ struct PDFSearchHit: Identifiable {
     let selection: PDFSelection
 }
 
+struct PDFSelectionPayload: Equatable {
+    let pageIndex: Int
+    let quote: String
+    let rects: [[Double]]
+}
+
 struct PDFKitViewRepresentable: UIViewRepresentable {
     let document: PDFDocument
     let targetPageIndex: Int
@@ -23,8 +29,11 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
     let isPagedHorizontal: Bool
     let theme: ReaderTheme
     let activeSearchSelection: PDFSelection?
+    let highlights: [TextHighlight]
+    let clearSelectionTrigger: Int
     let onPageChanged: (Int) -> Void
     let onCenterTap: () -> Void
+    let onSelectionChanged: (PDFSelectionPayload?) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -54,10 +63,18 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
             name: .PDFViewPageChanged,
             object: pdfView
         )
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.selectionChanged(_:)),
+            name: .PDFViewSelectionChanged,
+            object: pdfView
+        )
 
         context.coordinator.pdfView = pdfView
         context.coordinator.lastJumpTrigger = pageJumpTrigger
         context.coordinator.lastPagedHorizontal = isPagedHorizontal
+        context.coordinator.lastClearSelectionTrigger = clearSelectionTrigger
+        context.coordinator.syncHighlights(highlights, theme: theme, on: document)
         return pdfView
     }
 
@@ -65,6 +82,13 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         pdfView.backgroundColor = theme.palette.background
+
+        if coordinator.lastClearSelectionTrigger != clearSelectionTrigger {
+            coordinator.lastClearSelectionTrigger = clearSelectionTrigger
+            pdfView.clearSelection()
+        }
+
+        coordinator.syncHighlights(highlights, theme: theme, on: document)
 
         if coordinator.lastPagedHorizontal != isPagedHorizontal {
             coordinator.lastPagedHorizontal = isPagedHorizontal
@@ -100,6 +124,8 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
         weak var pdfView: PDFView?
         var lastJumpTrigger: Int = 0
         var lastPagedHorizontal: Bool = false
+        var lastClearSelectionTrigger: Int = 0
+        private var lastSyncedSignature: String = ""
 
         init(parent: PDFKitViewRepresentable) {
             self.parent = parent
@@ -120,6 +146,71 @@ struct PDFKitViewRepresentable: UIViewRepresentable {
             guard idx != NSNotFound else { return }
             DispatchQueue.main.async { [weak self] in
                 self?.parent.onPageChanged(idx)
+            }
+        }
+
+        @objc func selectionChanged(_ notification: Notification) {
+            guard let pdfView,
+                  let doc = pdfView.document,
+                  let sel = pdfView.currentSelection,
+                  let rawText = sel.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawText.isEmpty,
+                  let firstPage = sel.pages.first else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.onSelectionChanged(nil)
+                }
+                return
+            }
+
+            let pageIndex = doc.index(for: firstPage)
+            guard pageIndex != NSNotFound else { return }
+
+            let lineSelections = sel.selectionsByLine()
+            var rects: [[Double]] = []
+            for lineSel in lineSelections {
+                if lineSel.pages.contains(firstPage) {
+                    let b = lineSel.bounds(for: firstPage)
+                    if b.width > 0 && b.height > 0 {
+                        rects.append([Double(b.origin.x), Double(b.origin.y), Double(b.size.width), Double(b.size.height)])
+                    }
+                }
+            }
+            if rects.isEmpty {
+                let b = sel.bounds(for: firstPage)
+                rects.append([Double(b.origin.x), Double(b.origin.y), Double(b.size.width), Double(b.size.height)])
+            }
+
+            let payload = PDFSelectionPayload(pageIndex: pageIndex, quote: rawText, rects: rects)
+            DispatchQueue.main.async { [weak self] in
+                self?.parent.onSelectionChanged(payload)
+            }
+        }
+
+        func syncHighlights(_ highlights: [TextHighlight], theme: ReaderTheme, on document: PDFDocument) {
+            let signature = highlights.map { "\($0.id.uuidString):\($0.color.rawValue)" }.joined(separator: "|") + "::\(theme.rawValue)"
+            guard signature != lastSyncedSignature else { return }
+            lastSyncedSignature = signature
+
+            // Clear previously managed highlight annotations
+            for pageIdx in 0..<document.pageCount {
+                guard let page = document.page(at: pageIdx) else { continue }
+                for ann in page.annotations where ann.userName == "BilingualReaderHL" {
+                    page.removeAnnotation(ann)
+                }
+            }
+
+            // Re-apply persisted PDF highlights
+            for hl in highlights where hl.language == "pdf" {
+                guard let page = document.page(at: hl.chapterIndex),
+                      let rects = hl.pdfRects else { continue }
+                for rect in rects where rect.count == 4 {
+                    let bounds = CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])
+                    let ann = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
+                    ann.color = hl.color.uiBackgroundColor(for: theme).withAlphaComponent(0.45)
+                    ann.userName = "BilingualReaderHL"
+                    ann.contents = hl.note.isEmpty ? hl.quote : hl.note
+                    page.addAnnotation(ann)
+                }
             }
         }
 
@@ -163,6 +254,10 @@ struct PDFReaderView: View {
     @State private var searchQuery = ""
     @State private var searchHits: [PDFSearchHit] = []
     @State private var activeSearchSelection: PDFSelection?
+    @State private var currentPDFSelection: PDFSelectionPayload?
+    @State private var clearSelectionTrigger: Int = 0
+    @State private var pendingNoteSelection: PDFSelectionPayload?
+    @State private var showPendingNoteSheet = false
 
     private var palette: ThemePalette { settings.palette }
 
@@ -191,6 +286,8 @@ struct PDFReaderView: View {
                     isPagedHorizontal: isPagedHorizontal,
                     theme: settings.theme,
                     activeSearchSelection: activeSearchSelection,
+                    highlights: annotationStore.highlights(for: bookId),
+                    clearSelectionTrigger: clearSelectionTrigger,
                     onPageChanged: { idx in
                         if currentPageIndex != idx {
                             currentPageIndex = idx
@@ -201,6 +298,9 @@ struct PDFReaderView: View {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             chromeVisible.toggle()
                         }
+                    },
+                    onSelectionChanged: { payload in
+                        currentPDFSelection = payload
                     }
                 )
                 .modifier(PDFThemeFilterModifier(theme: settings.theme))
@@ -264,8 +364,40 @@ struct PDFReaderView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if chromeVisible, document != nil {
-                VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if let sel = currentPDFSelection {
+                    SelectionHighlightActionBar(
+                        quote: sel.quote,
+                        palette: palette,
+                        onHighlight: { color in
+                            annotationStore.addHighlight(
+                                bookId: bookId,
+                                chapterIndex: sel.pageIndex,
+                                chapterId: "page-\(sel.pageIndex)",
+                                chapterTitle: "\(title) · 第 \(sel.pageIndex + 1) 页",
+                                blockId: "page-\(sel.pageIndex)",
+                                language: "pdf",
+                                range: NSRange(location: 0, length: (sel.quote as NSString).length),
+                                color: color,
+                                quote: sel.quote,
+                                note: "",
+                                pdfRects: sel.rects
+                            )
+                            currentPDFSelection = nil
+                            clearSelectionTrigger += 1
+                        },
+                        onWriteNote: {
+                            pendingNoteSelection = sel
+                            showPendingNoteSheet = true
+                        },
+                        onDismiss: {
+                            currentPDFSelection = nil
+                            clearSelectionTrigger += 1
+                        }
+                    )
+                }
+
+                if chromeVisible, document != nil {
                     if totalPages > 1 {
                         Slider(
                             value: Binding(
@@ -344,8 +476,33 @@ struct PDFReaderView: View {
                 annotationStore: annotationStore,
                 onJumpToBookmark: { bm in
                     jumpToPage(bm.chapterIndex)
+                },
+                onJumpToHighlight: { hl in
+                    jumpToPage(hl.chapterIndex)
                 }
             )
+        }
+        .sheet(isPresented: $showPendingNoteSheet) {
+            if let sel = pendingNoteSelection {
+                NoteEditorSheet(quote: sel.quote) { color, note in
+                    annotationStore.addHighlight(
+                        bookId: bookId,
+                        chapterIndex: sel.pageIndex,
+                        chapterId: "page-\(sel.pageIndex)",
+                        chapterTitle: "\(title) · 第 \(sel.pageIndex + 1) 页",
+                        blockId: "page-\(sel.pageIndex)",
+                        language: "pdf",
+                        range: NSRange(location: 0, length: (sel.quote as NSString).length),
+                        color: color,
+                        quote: sel.quote,
+                        note: note,
+                        pdfRects: sel.rects
+                    )
+                    pendingNoteSelection = nil
+                    currentPDFSelection = nil
+                    clearSelectionTrigger += 1
+                }
+            }
         }
         .sheet(isPresented: $showSearch) {
             NavigationStack {

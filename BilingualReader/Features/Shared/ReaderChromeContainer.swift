@@ -1,5 +1,60 @@
 import SwiftUI
 
+struct SelectionHighlightActionBar: View {
+    let quote: String
+    let palette: ThemePalette
+    let onHighlight: (HighlightColor) -> Void
+    let onWriteNote: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider().overlay(palette.borderColor)
+            HStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    ForEach(HighlightColor.allCases) { color in
+                        Button {
+                            onHighlight(color)
+                        } label: {
+                            Circle()
+                                .fill(color.swatchColor)
+                                .frame(width: 24, height: 24)
+                                .overlay(Circle().stroke(Color.primary.opacity(0.18), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("高亮\(color.label)")
+                    }
+                }
+
+                Divider().frame(height: 20)
+
+                Button(action: onWriteNote) {
+                    Label("写笔记", systemImage: "note.text.badge.plus")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(palette.accentColor.opacity(0.15), in: Capsule())
+                        .foregroundStyle(palette.accentColor)
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 4)
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.caption.bold())
+                        .foregroundStyle(palette.mutedColor)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(.ultraThinMaterial)
+        }
+    }
+}
+
 struct UnifiedReaderBottomBar: View {
     let title: String
     let subtitle: String
@@ -148,7 +203,7 @@ struct AnnotationsSheetView: View {
             ContentUnavailableView(
                 "暂无划线与笔记",
                 systemImage: "highlighter",
-                description: Text("在 JSON 原生阅读器中长按选中任意英文或中文文字，即可高亮划线或添加笔记。")
+                description: Text("在 JSON、AsciiDoc、EPUB 或 PDF 阅读器中选中任意文字，即可四色高亮或写笔记，并支持一键导出 Markdown。")
             )
         } else {
             List {
@@ -163,7 +218,7 @@ struct AnnotationsSheetView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             Spacer()
-                            Text(item.language == "en" ? "EN" : "中")
+                            Text(highlightBadgeText(item.language))
                                 .font(.caption2.bold())
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -217,6 +272,16 @@ struct AnnotationsSheetView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func highlightBadgeText(_ lang: String) -> String {
+        switch lang {
+        case "en": return "EN"
+        case "zh": return "中"
+        case "epub": return "EPUB"
+        case "pdf": return "PDF"
+        default: return lang.uppercased()
         }
     }
 

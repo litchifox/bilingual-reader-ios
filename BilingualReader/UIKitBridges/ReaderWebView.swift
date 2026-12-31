@@ -12,6 +12,12 @@ enum WebReaderPayload: Equatable {
     case epubChapter(chapterURL: URL, rootURL: URL, fragment: String?)
 }
 
+struct WebTextSelection: Equatable {
+    let text: String
+    let startOffset: Int
+    let length: Int
+}
+
 struct ReaderWebView: UIViewRepresentable {
     let payload: WebReaderPayload
     let readingMode: ReadingMode
@@ -22,6 +28,8 @@ struct ReaderWebView: UIViewRepresentable {
     var isPaged: Bool = false
     var pageCommandToken: Int = 0
     var pageCommandDelta: Int = 0
+    var webHighlights: [TextHighlight] = []
+    var clearSelectionToken: Int = 0
     let initialScrollFraction: Double
     let pendingAnchorId: String?
     let onAnchorHandled: () -> Void
@@ -31,6 +39,8 @@ struct ReaderWebView: UIViewRepresentable {
     var onCenterTap: (() -> Void)? = nil
     var onPageInfo: ((Int, Int) -> Void)? = nil
     var onPageBoundaryCrossed: ((Int) -> Void)? = nil
+    var onSelectionChanged: ((WebTextSelection?) -> Void)? = nil
+    var onHighlightTapped: ((UUID) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -65,6 +75,11 @@ struct ReaderWebView: UIViewRepresentable {
 
         if coordinator.isPageReady {
             coordinator.applyStyleSettings(to: webView)
+            coordinator.applyWebHighlights(to: webView)
+            if coordinator.lastClearSelectionToken != clearSelectionToken {
+                coordinator.lastClearSelectionToken = clearSelectionToken
+                webView.evaluateJavaScript("window.getSelection()?.removeAllRanges();", completionHandler: nil)
+            }
             if coordinator.lastPageCommandToken != pageCommandToken {
                 coordinator.lastPageCommandToken = pageCommandToken
                 coordinator.turnPage(delta: pageCommandDelta, in: webView)
@@ -102,6 +117,8 @@ struct ReaderWebView: UIViewRepresentable {
         var isPageReady = false
         var didRestoreInitialScroll = false
         var lastPageCommandToken = 0
+        var lastClearSelectionToken = 0
+        var lastHighlightsSignature = ""
 
         init(parent: ReaderWebView) {
             self.parent = parent
@@ -109,8 +126,10 @@ struct ReaderWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isPageReady = true
+            lastHighlightsSignature = ""
             injectBridgeScripts(into: webView)
             applyStyleSettings(to: webView)
+            applyWebHighlights(to: webView)
 
             switch parent.payload {
             case .precompiledHTML:
@@ -196,6 +215,23 @@ struct ReaderWebView: UIViewRepresentable {
             } else if type == "boundary", let delta = body["delta"] as? Int {
                 DispatchQueue.main.async { [weak self] in
                     self?.parent.onPageBoundaryCrossed?(delta)
+                }
+            } else if type == "selection" {
+                let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let start = body["startOffset"] as? Int ?? 0
+                let len = body["length"] as? Int ?? text.utf16.count
+                DispatchQueue.main.async { [weak self] in
+                    if text.isEmpty {
+                        self?.parent.onSelectionChanged?(nil)
+                    } else {
+                        self?.parent.onSelectionChanged?(WebTextSelection(text: text, startOffset: start, length: len))
+                    }
+                }
+            } else if type == "highlightTap",
+                      let idStr = body["id"] as? String,
+                      let uuid = UUID(uuidString: idStr) {
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.onHighlightTapped?(uuid)
                 }
             }
         }
@@ -296,6 +332,27 @@ struct ReaderWebView: UIViewRepresentable {
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
 
+        func applyWebHighlights(to webView: WKWebView) {
+            let items = parent.webHighlights
+            let signature = items.map { "\($0.id.uuidString):\($0.color.rawValue):\($0.utf16Start):\($0.utf16Length)" }.joined(separator: "|") + "::\(parent.theme.rawValue)"
+            guard signature != lastHighlightsSignature else { return }
+            lastHighlightsSignature = signature
+
+            let payload: [[String: Any]] = items.map { hl in
+                [
+                    "id": hl.id.uuidString,
+                    "start": hl.utf16Start,
+                    "length": hl.utf16Length,
+                    "quote": hl.quote,
+                    "bg": hl.color.cssBackgroundColor(for: parent.theme)
+                ]
+            }
+            guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
+                  let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
+            let js = "if (typeof window.__applyHighlights === 'function') { window.__applyHighlights(\(jsonStr)); }"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+
         func scrollToAnchor(_ anchor: String, in webView: WKWebView) {
             let escaped = anchor.replacingOccurrences(of: "'", with: "\\'")
             let js = """
@@ -380,7 +437,80 @@ struct ReaderWebView: UIViewRepresentable {
                   }
                 }, 220);
               }, { passive: true });
+              document.addEventListener('selectionchange', function() {
+                var sel = window.getSelection();
+                if (!sel || sel.isCollapsed || !sel.rangeCount) {
+                  window.webkit.messageHandlers.readerBridge.postMessage({ type: 'selection', text: '', startOffset: 0, length: 0 });
+                  return;
+                }
+                var txt = sel.toString().trim();
+                if (!txt) {
+                  window.webkit.messageHandlers.readerBridge.postMessage({ type: 'selection', text: '', startOffset: 0, length: 0 });
+                  return;
+                }
+                var range = sel.getRangeAt(0);
+                var pre = document.createRange();
+                pre.selectNodeContents(document.body);
+                pre.setEnd(range.startContainer, range.startOffset);
+                var startOffset = pre.toString().length;
+                window.webkit.messageHandlers.readerBridge.postMessage({
+                  type: 'selection',
+                  text: txt,
+                  startOffset: startOffset,
+                  length: txt.length
+                });
+              });
+              window.__applyHighlights = function(list) {
+                document.querySelectorAll('mark.__br_hl').forEach(function(m) {
+                  var parent = m.parentNode;
+                  while (m.firstChild) parent.insertBefore(m.firstChild, m);
+                  parent.removeChild(m);
+                  parent.normalize();
+                });
+                if (!list || !list.length) return;
+                list.forEach(function(hl) {
+                  var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                  var nodes = [];
+                  var acc = 0;
+                  var n;
+                  while ((n = walker.nextNode())) {
+                    nodes.push({ node: n, start: acc, end: acc + n.nodeValue.length });
+                    acc += n.nodeValue.length;
+                  }
+                  var targetStart = hl.start;
+                  var targetEnd = hl.start + hl.length;
+                  var fullText = nodes.map(function(x) { return x.node.nodeValue; }).join('');
+                  if (hl.quote && fullText.slice(targetStart, targetEnd).trim() !== hl.quote.trim()) {
+                    var idx = fullText.indexOf(hl.quote);
+                    if (idx >= 0) { targetStart = idx; targetEnd = idx + hl.quote.length; }
+                  }
+                  for (var i = nodes.length - 1; i >= 0; i--) {
+                    var item = nodes[i];
+                    var s = Math.max(item.start, targetStart);
+                    var e = Math.min(item.end, targetEnd);
+                    if (s >= e) continue;
+                    var localS = s - item.start;
+                    var localE = e - item.start;
+                    var r = document.createRange();
+                    r.setStart(item.node, localS);
+                    r.setEnd(item.node, localE);
+                    var mark = document.createElement('mark');
+                    mark.className = '__br_hl';
+                    mark.dataset.hlId = hl.id;
+                    mark.style.backgroundColor = hl.bg;
+                    mark.style.color = 'inherit';
+                    mark.style.borderRadius = '3px';
+                    mark.style.padding = '0 1px';
+                    try { r.surroundContents(mark); } catch (err) {}
+                  }
+                });
+              };
               document.addEventListener('click', function(e) {
+                var hlEl = e.target && e.target.closest ? e.target.closest('mark.__br_hl') : null;
+                if (hlEl && hlEl.dataset.hlId) {
+                  window.webkit.messageHandlers.readerBridge.postMessage({ type: 'highlightTap', id: hlEl.dataset.hlId });
+                  return;
+                }
                 var sel = window.getSelection();
                 if (sel && sel.toString().trim().length > 0) return;
                 if (e.target && e.target.closest && e.target.closest('a, button, summary, details')) return;

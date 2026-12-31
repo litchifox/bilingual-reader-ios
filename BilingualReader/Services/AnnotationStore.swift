@@ -92,6 +92,12 @@ final class AnnotationStore {
         highlights.filter { $0.bookId == bookId && $0.blockId == blockId }
     }
 
+    func highlights(for bookId: String, chapterIndex: Int, language: String) -> [TextHighlight] {
+        highlights.filter {
+            $0.bookId == bookId && $0.chapterIndex == chapterIndex && $0.language == language
+        }
+    }
+
     @discardableResult
     func addHighlight(
         bookId: String,
@@ -103,7 +109,8 @@ final class AnnotationStore {
         range: NSRange,
         color: HighlightColor,
         quote: String,
-        note: String = ""
+        note: String = "",
+        pdfRects: [[Double]]? = nil
     ) -> TextHighlight {
         let item = TextHighlight(
             bookId: bookId,
@@ -116,7 +123,8 @@ final class AnnotationStore {
             utf16Length: range.length,
             color: color,
             quote: quote.trimmingCharacters(in: .whitespacesAndNewlines),
-            note: note.trimmingCharacters(in: .whitespacesAndNewlines)
+            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+            pdfRects: pdfRects
         )
         highlights.append(item)
         persist()
@@ -158,7 +166,15 @@ final class AnnotationStore {
                     lines.append("")
                     lastChapter = item.chapterTitle
                 }
-                let langTag = item.language == "en" ? "EN" : "中"
+                let langTag: String = {
+                    switch item.language {
+                    case "en": return "EN"
+                    case "zh": return "中"
+                    case "epub": return "EPUB"
+                    case "pdf": return "PDF"
+                    default: return item.language.uppercased()
+                    }
+                }()
                 lines.append("- **[\(langTag) · \(item.color.label)]** \(item.createdAt.formatted(date: .numeric, time: .shortened))")
                 lines.append("  > \(item.quote.replacingOccurrences(of: "\n", with: "\n  > "))")
                 if !item.note.isEmpty {

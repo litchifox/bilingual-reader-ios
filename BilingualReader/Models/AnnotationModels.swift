@@ -36,6 +36,16 @@ enum HighlightColor: String, CaseIterable, Codable, Identifiable, Sendable {
         case .pink: return UIColor(red: 0.94, green: 0.40, blue: 0.58, alpha: alpha)
         }
     }
+
+    func cssBackgroundColor(for theme: ReaderTheme) -> String {
+        let alpha = theme == .dark ? "0.36" : "0.32"
+        switch self {
+        case .yellow: return "rgba(250, 204, 46, \(alpha))"
+        case .green: return "rgba(61, 194, 117, \(alpha))"
+        case .blue: return "rgba(56, 148, 245, \(alpha))"
+        case .pink: return "rgba(240, 102, 148, \(alpha))"
+        }
+    }
 }
 
 struct BookBookmark: Codable, Identifiable, Hashable, Sendable {
@@ -85,6 +95,7 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
     var color: HighlightColor
     let quote: String
     var note: String
+    let pdfRects: [[Double]]?
     let createdAt: Date
     var updatedAt: Date
 
@@ -101,6 +112,7 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
         color: HighlightColor,
         quote: String,
         note: String = "",
+        pdfRects: [[Double]]? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -116,6 +128,7 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
         self.color = color
         self.quote = quote
         self.note = note
+        self.pdfRects = pdfRects
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }

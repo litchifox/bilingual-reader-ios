@@ -22,6 +22,7 @@
 		390627FA1F1B9CDF919610E1 /* ReaderSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 956C85973A13CD260CBE3584 /* ReaderSettingsSheet.swift */; };
 		8949FF7C3C557EF675F9E75E /* TOCSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4239895F84DCFD5C088EC2DC /* TOCSheetView.swift */; };
 		B96B2DA5AC090D5D02A01820 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75884D62793F60590BDF7769 /* LibraryView.swift */; };
+		C578174D0A84A73F3ED5371E /* ReadingStatsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 081546A75346FC29BFD5E777 /* ReadingStatsSheet.swift */; };
 		735A5F44B867D98511EAF3D1 /* MarkdownReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F5BC92BCDC081A61EC225E6 /* MarkdownReaderView.swift */; };
 		D8D1848693106842EE959D27 /* PDFReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E6077FFDB537F302137327E /* PDFReaderView.swift */; };
 		3B1C294B06DB82B6E45F01DF /* ReaderChromeContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F99C0172CEF253671226900C /* ReaderChromeContainer.swift */; };
@@ -40,6 +41,7 @@
 		2A250970CA7F791DF56FEC3A /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05969A8E0C74D39992411AC2 /* KeychainStore.swift */; };
 		AAC936EFEF7B049E50B3E70E /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C019C522D1590AA15AE77E9B /* LibraryStore.swift */; };
 		1219A15DFBC3B989D69F8A0F /* ProgressStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9F6E56A47B485BE37C71590 /* ProgressStore.swift */; };
+		D1D98AB99B7B418447A625E0 /* ReadingStatsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B6F283FFB7C3EA51976A4EE /* ReadingStatsStore.swift */; };
 		E8DE2DF9AE61C200C507FF2C /* SpeechPlaybackManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 971A2CB33A9A659536A3501E /* SpeechPlaybackManager.swift */; };
 		59C8C8C5245C372160C2E992 /* ZIPExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE7AF5058F2A0730C4B3204F /* ZIPExtractor.swift */; };
 		25A5A5AE6F0F6C58F2554D35 /* InteractiveTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E42E215BFA6C96725DA9A71 /* InteractiveTextView.swift */; };
@@ -76,6 +78,7 @@
 		956C85973A13CD260CBE3584 /* ReaderSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReaderSettingsSheet.swift"; path = "BilingualReader/Features/JSONReader/ReaderSettingsSheet.swift"; sourceTree = SOURCE_ROOT; };
 		4239895F84DCFD5C088EC2DC /* TOCSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TOCSheetView.swift"; path = "BilingualReader/Features/JSONReader/TOCSheetView.swift"; sourceTree = SOURCE_ROOT; };
 		75884D62793F60590BDF7769 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryView.swift"; path = "BilingualReader/Features/Library/LibraryView.swift"; sourceTree = SOURCE_ROOT; };
+		081546A75346FC29BFD5E777 /* ReadingStatsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReadingStatsSheet.swift"; path = "BilingualReader/Features/Library/ReadingStatsSheet.swift"; sourceTree = SOURCE_ROOT; };
 		0F5BC92BCDC081A61EC225E6 /* MarkdownReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MarkdownReaderView.swift"; path = "BilingualReader/Features/MarkdownReader/MarkdownReaderView.swift"; sourceTree = SOURCE_ROOT; };
 		3E6077FFDB537F302137327E /* PDFReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PDFReaderView.swift"; path = "BilingualReader/Features/PDFReader/PDFReaderView.swift"; sourceTree = SOURCE_ROOT; };
 		F99C0172CEF253671226900C /* ReaderChromeContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReaderChromeContainer.swift"; path = "BilingualReader/Features/Shared/ReaderChromeContainer.swift"; sourceTree = SOURCE_ROOT; };
@@ -94,6 +97,7 @@
 		05969A8E0C74D39992411AC2 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeychainStore.swift"; path = "BilingualReader/Services/KeychainStore.swift"; sourceTree = SOURCE_ROOT; };
 		C019C522D1590AA15AE77E9B /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryStore.swift"; path = "BilingualReader/Services/LibraryStore.swift"; sourceTree = SOURCE_ROOT; };
 		E9F6E56A47B485BE37C71590 /* ProgressStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ProgressStore.swift"; path = "BilingualReader/Services/ProgressStore.swift"; sourceTree = SOURCE_ROOT; };
+		0B6F283FFB7C3EA51976A4EE /* ReadingStatsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReadingStatsStore.swift"; path = "BilingualReader/Services/ReadingStatsStore.swift"; sourceTree = SOURCE_ROOT; };
 		971A2CB33A9A659536A3501E /* SpeechPlaybackManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SpeechPlaybackManager.swift"; path = "BilingualReader/Services/SpeechPlaybackManager.swift"; sourceTree = SOURCE_ROOT; };
 		BE7AF5058F2A0730C4B3204F /* ZIPExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ZIPExtractor.swift"; path = "BilingualReader/Services/ZIPExtractor.swift"; sourceTree = SOURCE_ROOT; };
 		1E42E215BFA6C96725DA9A71 /* InteractiveTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "InteractiveTextView.swift"; path = "BilingualReader/UIKitBridges/InteractiveTextView.swift"; sourceTree = SOURCE_ROOT; };
@@ -161,6 +165,7 @@
 				956C85973A13CD260CBE3584 /* ReaderSettingsSheet.swift */,
 				4239895F84DCFD5C088EC2DC /* TOCSheetView.swift */,
 				75884D62793F60590BDF7769 /* LibraryView.swift */,
+				081546A75346FC29BFD5E777 /* ReadingStatsSheet.swift */,
 				0F5BC92BCDC081A61EC225E6 /* MarkdownReaderView.swift */,
 				3E6077FFDB537F302137327E /* PDFReaderView.swift */,
 				F99C0172CEF253671226900C /* ReaderChromeContainer.swift */,
@@ -179,6 +184,7 @@
 				05969A8E0C74D39992411AC2 /* KeychainStore.swift */,
 				C019C522D1590AA15AE77E9B /* LibraryStore.swift */,
 				E9F6E56A47B485BE37C71590 /* ProgressStore.swift */,
+				0B6F283FFB7C3EA51976A4EE /* ReadingStatsStore.swift */,
 				971A2CB33A9A659536A3501E /* SpeechPlaybackManager.swift */,
 				BE7AF5058F2A0730C4B3204F /* ZIPExtractor.swift */,
 				1E42E215BFA6C96725DA9A71 /* InteractiveTextView.swift */,
@@ -315,6 +321,7 @@
 				390627FA1F1B9CDF919610E1 /* ReaderSettingsSheet.swift in Sources */,
 				8949FF7C3C557EF675F9E75E /* TOCSheetView.swift in Sources */,
 				B96B2DA5AC090D5D02A01820 /* LibraryView.swift in Sources */,
+				C578174D0A84A73F3ED5371E /* ReadingStatsSheet.swift in Sources */,
 				735A5F44B867D98511EAF3D1 /* MarkdownReaderView.swift in Sources */,
 				D8D1848693106842EE959D27 /* PDFReaderView.swift in Sources */,
 				3B1C294B06DB82B6E45F01DF /* ReaderChromeContainer.swift in Sources */,
@@ -333,6 +340,7 @@
 				2A250970CA7F791DF56FEC3A /* KeychainStore.swift in Sources */,
 				AAC936EFEF7B049E50B3E70E /* LibraryStore.swift in Sources */,
 				1219A15DFBC3B989D69F8A0F /* ProgressStore.swift in Sources */,
+				D1D98AB99B7B418447A625E0 /* ReadingStatsStore.swift in Sources */,
 				E8DE2DF9AE61C200C507FF2C /* SpeechPlaybackManager.swift in Sources */,
 				59C8C8C5245C372160C2E992 /* ZIPExtractor.swift in Sources */,
 				25A5A5AE6F0F6C58F2554D35 /* InteractiveTextView.swift in Sources */,

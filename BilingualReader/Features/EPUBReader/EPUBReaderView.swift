@@ -13,6 +13,11 @@ struct EPUBReaderView: View {
     @State private var epubPageTotal: Int = 1
     @State private var pageCommandToken: Int = 0
     @State private var pageCommandDelta: Int = 0
+    @State private var activeWebSelection: WebTextSelection?
+    @State private var clearSelectionToken: Int = 0
+    @State private var pendingNoteSelection: WebTextSelection?
+    @State private var showPendingNoteSheet = false
+    @State private var editingHighlight: TextHighlight?
 
     init(
         bookId: String,
@@ -66,6 +71,12 @@ struct EPUBReaderView: View {
                     isPaged: settings.pageTurnStyle == .paged,
                     pageCommandToken: pageCommandToken,
                     pageCommandDelta: pageCommandDelta,
+                    webHighlights: annotationStore.highlights(
+                        for: viewModel.bookId,
+                        chapterIndex: viewModel.currentSpineIndex,
+                        language: "epub"
+                    ),
+                    clearSelectionToken: clearSelectionToken,
                     initialScrollFraction: viewModel.initialScrollFraction,
                     pendingAnchorId: nil,
                     onAnchorHandled: {},
@@ -90,10 +101,19 @@ struct EPUBReaderView: View {
                         } else if delta > 0 {
                             viewModel.goToNext()
                         }
+                    },
+                    onSelectionChanged: { sel in
+                        activeWebSelection = sel
+                    },
+                    onHighlightTapped: { uuid in
+                        if let hl = annotationStore.highlights(for: viewModel.bookId).first(where: { $0.id == uuid }) {
+                            editingHighlight = hl
+                        }
                     }
                 )
                 .onChange(of: viewModel.currentSpineIndex) { _, _ in
                     epubPageCurrent = 0
+                    activeWebSelection = nil
                 }
                 .ignoresSafeArea(edges: .bottom)
             }
@@ -150,33 +170,65 @@ struct EPUBReaderView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if chromeVisible, let pkg = viewModel.package {
-                let isPaged = settings.pageTurnStyle == .paged
-                let pagePrefix = isPaged ? "第 \(epubPageCurrent + 1)/\(epubPageTotal) 页 · " : ""
-                UnifiedReaderBottomBar(
-                    title: viewModel.currentTOCTitle,
-                    subtitle: "EPUB 3 · \(pagePrefix)\(viewModel.currentSpineIndex + 1)/\(pkg.spine.count) · \(Int(round(viewModel.overallFraction * 100)))%",
-                    palette: palette,
-                    hasPrevious: isPaged ? (epubPageCurrent > 0 || viewModel.hasPrevious) : viewModel.hasPrevious,
-                    hasNext: isPaged ? (epubPageCurrent + 1 < epubPageTotal || viewModel.hasNext) : viewModel.hasNext,
-                    onPrevious: {
-                        if isPaged {
-                            pageCommandDelta = -1
-                            pageCommandToken += 1
-                        } else {
-                            viewModel.goToPrevious()
+            VStack(spacing: 0) {
+                if let sel = activeWebSelection {
+                    SelectionHighlightActionBar(
+                        quote: sel.text,
+                        palette: palette,
+                        onHighlight: { color in
+                            annotationStore.addHighlight(
+                                bookId: viewModel.bookId,
+                                chapterIndex: viewModel.currentSpineIndex,
+                                chapterId: viewModel.currentSpineItem?.id,
+                                chapterTitle: viewModel.currentTOCTitle,
+                                blockId: viewModel.currentSpineItem?.id ?? "spine-\(viewModel.currentSpineIndex)",
+                                language: "epub",
+                                range: NSRange(location: sel.startOffset, length: sel.length),
+                                color: color,
+                                quote: sel.text,
+                                note: ""
+                            )
+                            activeWebSelection = nil
+                            clearSelectionToken += 1
+                        },
+                        onWriteNote: {
+                            pendingNoteSelection = sel
+                            showPendingNoteSheet = true
+                        },
+                        onDismiss: {
+                            activeWebSelection = nil
+                            clearSelectionToken += 1
                         }
-                    },
-                    onNext: {
-                        if isPaged {
-                            pageCommandDelta = 1
-                            pageCommandToken += 1
-                        } else {
-                            viewModel.goToNext()
-                        }
-                    },
-                    onTitleTap: { showTOC = true }
-                )
+                    )
+                }
+                if chromeVisible, let pkg = viewModel.package {
+                    let isPaged = settings.pageTurnStyle == .paged
+                    let pagePrefix = isPaged ? "第 \(epubPageCurrent + 1)/\(epubPageTotal) 页 · " : ""
+                    UnifiedReaderBottomBar(
+                        title: viewModel.currentTOCTitle,
+                        subtitle: "EPUB 3 · \(pagePrefix)\(viewModel.currentSpineIndex + 1)/\(pkg.spine.count) · \(Int(round(viewModel.overallFraction * 100)))%",
+                        palette: palette,
+                        hasPrevious: isPaged ? (epubPageCurrent > 0 || viewModel.hasPrevious) : viewModel.hasPrevious,
+                        hasNext: isPaged ? (epubPageCurrent + 1 < epubPageTotal || viewModel.hasNext) : viewModel.hasNext,
+                        onPrevious: {
+                            if isPaged {
+                                pageCommandDelta = -1
+                                pageCommandToken += 1
+                            } else {
+                                viewModel.goToPrevious()
+                            }
+                        },
+                        onNext: {
+                            if isPaged {
+                                pageCommandDelta = 1
+                                pageCommandToken += 1
+                            } else {
+                                viewModel.goToNext()
+                            }
+                        },
+                        onTitleTap: { showTOC = true }
+                    )
+                }
             }
         }
         .preferredColorScheme(settings.theme.colorScheme)
@@ -197,8 +249,39 @@ struct EPUBReaderView: View {
                 annotationStore: annotationStore,
                 onJumpToBookmark: { bm in
                     viewModel.goToSpine(index: bm.chapterIndex)
+                },
+                onJumpToHighlight: { hl in
+                    viewModel.goToSpine(index: hl.chapterIndex)
                 }
             )
+        }
+        .sheet(isPresented: $showPendingNoteSheet) {
+            if let sel = pendingNoteSelection {
+                NoteEditorSheet(quote: sel.text) { color, note in
+                    annotationStore.addHighlight(
+                        bookId: viewModel.bookId,
+                        chapterIndex: viewModel.currentSpineIndex,
+                        chapterId: viewModel.currentSpineItem?.id,
+                        chapterTitle: viewModel.currentTOCTitle,
+                        blockId: viewModel.currentSpineItem?.id ?? "spine-\(viewModel.currentSpineIndex)",
+                        language: "epub",
+                        range: NSRange(location: sel.startOffset, length: sel.length),
+                        color: color,
+                        quote: sel.text,
+                        note: note
+                    )
+                    pendingNoteSelection = nil
+                    activeWebSelection = nil
+                    clearSelectionToken += 1
+                }
+            }
+        }
+        .sheet(item: $editingHighlight) { hl in
+            NoteEditorSheet(highlight: hl) { newColor, newNote in
+                annotationStore.updateHighlight(id: hl.id, color: newColor, note: newNote)
+            } onDelete: {
+                annotationStore.deleteHighlight(id: hl.id)
+            }
         }
         .sheet(isPresented: $showTOC) {
             if let pkg = viewModel.package {

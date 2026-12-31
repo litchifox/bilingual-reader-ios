@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PDFKit
+import UIKit
 
 @MainActor
 @Observable
@@ -67,6 +68,31 @@ final class LibraryStore {
         try? FileManager.default.createDirectory(at: libraryDir, withIntermediateDirectories: true)
         loadCatalog()
         ensureBundledSamplePresent()
+    }
+
+    var allCategories: [String] {
+        let raw = books
+            .map { $0.category.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return Array(Set(raw)).sorted()
+    }
+
+    func toggleFavorite(bookId: String) {
+        guard let idx = books.firstIndex(where: { $0.id == bookId }) else { return }
+        books[idx].isFavorite.toggle()
+        persistCatalog()
+    }
+
+    func setCategory(_ category: String, for bookId: String) {
+        guard let idx = books.firstIndex(where: { $0.id == bookId }) else { return }
+        books[idx].category = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        persistCatalog()
+    }
+
+    func coverImageURL(for book: LibraryBook) -> URL? {
+        guard let rel = book.coverRelativePath else { return nil }
+        let url = libraryDir.appendingPathComponent(rel)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     // MARK: - Resolving Local Files
@@ -450,6 +476,9 @@ final class LibraryStore {
                     }
                 }
                 book.chapterCount = pkg.spine.count
+                if book.coverRelativePath == nil, let epubCover = pkg.coverImageURL {
+                    book.coverRelativePath = cacheCoverImage(from: epubCover, bookId: book.id)
+                }
             }
         case .markdown:
             if let text = try? String(contentsOf: fileURL, encoding: .utf8) {
@@ -512,7 +541,32 @@ final class LibraryStore {
                     }
                 }
                 book.chapterCount = doc.pageCount
+                if book.coverRelativePath == nil,
+                   let firstPage = doc.page(at: 0) {
+                    let thumb = firstPage.thumbnail(of: CGSize(width: 240, height: 340), for: .mediaBox)
+                    if let jpeg = thumb.jpegData(compressionQuality: 0.82) {
+                        book.coverRelativePath = saveCoverData(jpeg, ext: "jpg", bookId: book.id)
+                    }
+                }
             }
+        }
+    }
+
+    private func cacheCoverImage(from sourceURL: URL, bookId: String) -> String? {
+        guard let data = try? Data(contentsOf: sourceURL) else { return nil }
+        let ext = sourceURL.pathExtension.isEmpty ? "jpg" : sourceURL.pathExtension.lowercased()
+        return saveCoverData(data, ext: ext, bookId: bookId)
+    }
+
+    private func saveCoverData(_ data: Data, ext: String, bookId: String) -> String? {
+        let rel = "Covers/\(bookId).\(ext)"
+        let dest = libraryDir.appendingPathComponent(rel)
+        do {
+            try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: dest, options: [.atomic])
+            return rel
+        } catch {
+            return nil
         }
     }
 
@@ -569,7 +623,9 @@ final class LibraryStore {
             chapterCount: 18,
             enWords: 57409,
             zhChars: 87959,
-            updatedAt: Date()
+            updatedAt: Date(),
+            isFavorite: false,
+            category: "哲学"
         )
         if let resURL = Bundle.main.resourceURL,
            let jsonRel = bundledAssets[.json]?.localRelativePath {

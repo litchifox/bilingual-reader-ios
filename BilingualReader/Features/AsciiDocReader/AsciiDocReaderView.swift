@@ -32,6 +32,9 @@ struct AsciiDocReaderView: View {
     @State private var searchQuery: String = ""
     @State private var copiedSource = false
     @State private var chromeVisible = true
+    @State private var pendingNoteDraft: (nodeId: String, language: String, range: NSRange, quote: String)?
+    @State private var showPendingNoteSheet = false
+    @State private var editingHighlight: TextHighlight?
 
     private var palette: ThemePalette { settings.palette }
 
@@ -137,8 +140,33 @@ struct AsciiDocReaderView: View {
                 annotationStore: annotationStore,
                 onJumpToBookmark: { bm in
                     pendingScrollId = bm.blockId
+                },
+                onJumpToHighlight: { hl in
+                    pendingScrollId = hl.blockId
                 }
             )
+        }
+        .sheet(isPresented: $showPendingNoteSheet) {
+            if let draft = pendingNoteDraft {
+                NoteEditorSheet(quote: draft.quote) { color, note in
+                    saveAsciiDocHighlight(
+                        nodeId: draft.nodeId,
+                        language: draft.language,
+                        range: draft.range,
+                        quote: draft.quote,
+                        color: color,
+                        note: note
+                    )
+                    pendingNoteDraft = nil
+                }
+            }
+        }
+        .sheet(item: $editingHighlight) { hl in
+            NoteEditorSheet(highlight: hl) { newColor, newNote in
+                annotationStore.updateHighlight(id: hl.id, color: newColor, note: newNote)
+            } onDelete: {
+                annotationStore.deleteHighlight(id: hl.id)
+            }
         }
         .sheet(isPresented: $showTOC) {
             if let doc = document {
@@ -191,14 +219,40 @@ struct AsciiDocReaderView: View {
                     }
                     ForEach(filteredNodes) { node in
                         let isSpeakingNode = speechManager.isActive && speechManager.currentBlockId == node.id
-                        asciiDocNodeView(node: node, doc: doc)
-                            .padding(isSpeakingNode ? 6 : 0)
-                            .background(isSpeakingNode ? palette.accentColor.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(isSpeakingNode ? palette.accentColor.opacity(0.35) : .clear, lineWidth: 1)
-                            )
-                            .id(node.id)
+                        let nodeHighlights = annotationStore.highlights(for: bookId, blockId: node.id)
+                        VStack(alignment: .leading, spacing: 6) {
+                            asciiDocNodeView(node: node, doc: doc)
+                            if !nodeHighlights.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        ForEach(nodeHighlights) { hl in
+                                            Button {
+                                                editingHighlight = hl
+                                            } label: {
+                                                HStack(spacing: 4) {
+                                                    Circle().fill(hl.color.swatchColor).frame(width: 7, height: 7)
+                                                    Text(hl.note.isEmpty ? "划线" : "笔记：\(hl.note)")
+                                                        .lineLimit(1)
+                                                }
+                                                .font(.caption)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3)
+                                                .background(hl.color.swatchColor.opacity(0.16), in: Capsule())
+                                                .foregroundStyle(palette.fgColor)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(isSpeakingNode ? 6 : 0)
+                        .background(isSpeakingNode ? palette.accentColor.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(isSpeakingNode ? palette.accentColor.opacity(0.35) : .clear, lineWidth: 1)
+                        )
+                        .id(node.id)
                     }
                 }
                 .scrollTargetLayout()
@@ -287,17 +341,17 @@ struct AsciiDocReaderView: View {
             Divider().overlay(palette.borderColor).padding(.vertical, 6)
 
         case .quote(let text):
-            englishBox(text: text, defaultItalic: false, attribution: nil, doc: doc)
+            englishBox(nodeId: node.id, text: text, defaultItalic: false, attribution: nil, doc: doc)
 
         case .verse(let text, let attribution):
-            englishBox(text: text, defaultItalic: true, attribution: attribution, doc: doc)
+            englishBox(nodeId: node.id, text: text, defaultItalic: true, attribution: attribution, doc: doc)
 
         case .listItem(let text, let indent):
             HStack(alignment: .top, spacing: 8) {
                 Text(indent == 0 ? "•" : "◦")
                     .font(.body.bold())
                     .foregroundStyle(palette.accentColor)
-                renderedInlineChinese(text: text, doc: doc, sizeScale: 0.95)
+                renderedInlineChinese(nodeId: node.id, text: text, doc: doc, sizeScale: 0.95)
             }
             .padding(.leading, CGFloat(min(indent, 3) * 16))
 
@@ -307,7 +361,7 @@ struct AsciiDocReaderView: View {
                     .font(.system(size: settings.chineseFontSize * 0.92, weight: .semibold, design: .monospaced))
                     .foregroundStyle(palette.accentColor)
                     .frame(minWidth: 22, alignment: .trailing)
-                renderedInlineChinese(text: text, doc: doc, sizeScale: 0.95)
+                renderedInlineChinese(nodeId: node.id, text: text, doc: doc, sizeScale: 0.95)
             }
             .padding(.leading, CGFloat(min(indent, 3) * 16))
 
@@ -402,7 +456,7 @@ struct AsciiDocReaderView: View {
                         .font(.caption.bold())
                         .foregroundStyle(admonitionColor(for: kind))
                 }
-                renderedInlineChinese(text: text, doc: doc, sizeScale: 0.94)
+                renderedInlineChinese(nodeId: node.id, text: text, doc: doc, sizeScale: 0.94)
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -433,11 +487,11 @@ struct AsciiDocReaderView: View {
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.borderColor, lineWidth: 1))
 
         case .paragraph(let text):
-            renderedInlineChinese(text: text, doc: doc, sizeScale: 1.0)
+            renderedInlineChinese(nodeId: node.id, text: text, doc: doc, sizeScale: 1.0)
         }
     }
 
-    private func renderedInlineChinese(text: String, doc: ParsedAsciiDocDocument, sizeScale: CGFloat) -> some View {
+    private func renderedInlineChinese(nodeId: String, text: String, doc: ParsedAsciiDocDocument, sizeScale: CGFloat) -> some View {
         let fontSize = settings.chineseFontSize * sizeScale
         let lineSpacing = max(3, fontSize * CGFloat(settings.lineSpacingMultiplier - 1.0) * 0.78)
         let style = InlineMarkupParser.StyleConfig(
@@ -455,10 +509,19 @@ struct AsciiDocReaderView: View {
             attributedText: attr,
             highlightColor: palette.highlight,
             tapLookupEnabled: settings.tapWordLookupEnabled,
+            theme: settings.theme,
+            highlights: annotationStore.highlights(for: bookId, blockId: nodeId, language: "zh"),
             onWordTap: { word in lookupTerm = DictionaryTerm(term: word) },
             onFootnoteTap: { fnId in openFootnote(fnId, in: doc) },
             onBackgroundTap: {
                 withAnimation(.easeInOut(duration: 0.2)) { chromeVisible.toggle() }
+            },
+            onCreateHighlight: { range, quote, color in
+                saveAsciiDocHighlight(nodeId: nodeId, language: "zh", range: range, quote: quote, color: color, note: "")
+            },
+            onCreateNote: { range, quote in
+                pendingNoteDraft = (nodeId, "zh", range, quote)
+                showPendingNoteSheet = true
             }
         )
     }
@@ -481,7 +544,7 @@ struct AsciiDocReaderView: View {
         }
     }
 
-    private func englishBox(text: String, defaultItalic: Bool, attribution: String?, doc: ParsedAsciiDocDocument) -> some View {
+    private func englishBox(nodeId: String, text: String, defaultItalic: Bool, attribution: String?, doc: ParsedAsciiDocDocument) -> some View {
         let fontSize = settings.englishFontSize
         let lineSpacing = max(2, fontSize * CGFloat(settings.lineSpacingMultiplier - 1.0) * 0.72)
         let style = InlineMarkupParser.StyleConfig(
@@ -501,10 +564,19 @@ struct AsciiDocReaderView: View {
                 attributedText: attr,
                 highlightColor: palette.highlight,
                 tapLookupEnabled: settings.tapWordLookupEnabled,
+                theme: settings.theme,
+                highlights: annotationStore.highlights(for: bookId, blockId: nodeId, language: "en"),
                 onWordTap: { word in lookupTerm = DictionaryTerm(term: word) },
                 onFootnoteTap: { fnId in openFootnote(fnId, in: doc) },
                 onBackgroundTap: {
                     withAnimation(.easeInOut(duration: 0.2)) { chromeVisible.toggle() }
+                },
+                onCreateHighlight: { range, quote, color in
+                    saveAsciiDocHighlight(nodeId: nodeId, language: "en", range: range, quote: quote, color: color, note: "")
+                },
+                onCreateNote: { range, quote in
+                    pendingNoteDraft = (nodeId, "en", range, quote)
+                    showPendingNoteSheet = true
                 }
             )
             if let attribution, !attribution.isEmpty {
@@ -607,6 +679,28 @@ struct AsciiDocReaderView: View {
             case .quote, .verse: return false
             }
         }
+    }
+
+    private func saveAsciiDocHighlight(
+        nodeId: String,
+        language: String,
+        range: NSRange,
+        quote: String,
+        color: HighlightColor,
+        note: String
+    ) {
+        annotationStore.addHighlight(
+            bookId: bookId,
+            chapterIndex: 0,
+            chapterId: nil,
+            chapterTitle: document?.title.isEmpty == false ? document!.title : title,
+            blockId: nodeId,
+            language: language,
+            range: range,
+            color: color,
+            quote: quote,
+            note: note
+        )
     }
 
     private func openFootnote(_ fnId: String, in doc: ParsedAsciiDocDocument) {

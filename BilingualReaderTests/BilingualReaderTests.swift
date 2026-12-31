@@ -476,4 +476,74 @@ final class BilingualReaderTests: XCTestCase {
         XCTAssertTrue(KeychainStore.delete(account: account, service: testService))
         XCTAssertNil(KeychainStore.read(account: account, service: testService))
     }
+
+    @MainActor
+    func testEPUBAndPDFHighlightsPersistenceAndExport() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("epub-pdf-hl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = AnnotationStore(directory: tempDir)
+        store.addHighlight(
+            bookId: "b1",
+            chapterIndex: 2,
+            chapterId: "ch003",
+            chapterTitle: "Chapter III",
+            blockId: "ch003",
+            language: "epub",
+            range: NSRange(location: 42, length: 18),
+            color: .green,
+            quote: "Happiness is zest.",
+            note: "EPUB note"
+        )
+        store.addHighlight(
+            bookId: "b1",
+            chapterIndex: 5,
+            chapterId: "page-5",
+            chapterTitle: "第 6 页",
+            blockId: "page-5",
+            language: "pdf",
+            range: NSRange(location: 0, length: 12),
+            color: .pink,
+            quote: "PDF quote...",
+            note: "PDF note",
+            pdfRects: [[10.0, 20.0, 120.0, 16.0]]
+        )
+
+        let reloaded = AnnotationStore(directory: tempDir)
+        XCTAssertEqual(reloaded.highlights(for: "b1", chapterIndex: 2, language: "epub").count, 1)
+        let pdfHLs = reloaded.highlights(for: "b1", chapterIndex: 5, language: "pdf")
+        XCTAssertEqual(pdfHLs.count, 1)
+        XCTAssertEqual(pdfHLs.first?.pdfRects?.first, [10.0, 20.0, 120.0, 16.0])
+
+        let md = reloaded.exportMarkdown(bookTitle: "测试书", bookId: "b1")
+        XCTAssertTrue(md.contains("[EPUB · 薄荷]"))
+        XCTAssertTrue(md.contains("[PDF · 樱粉]"))
+    }
+
+    @MainActor
+    func testReadingStatsStoreStreakAndPersistence() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("stats-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let yesterday = cal.date(byAdding: .day, value: -1, to: today)!
+        let twoDaysAgo = cal.date(byAdding: .day, value: -2, to: today)!
+
+        let store1 = ReadingStatsStore(directory: tempDir)
+        store1.record(seconds: 600, bookId: "book-a", on: twoDaysAgo)
+        store1.record(seconds: 900, bookId: "book-a", on: yesterday)
+        store1.record(seconds: 300, bookId: "book-b", on: today)
+
+        XCTAssertEqual(store1.currentStreakDays(asOf: today), 3)
+        XCTAssertEqual(store1.last7Days(asOf: today).count, 7)
+        XCTAssertEqual(store1.seconds(for: "book-a"), 1500)
+
+        let store2 = ReadingStatsStore(directory: tempDir)
+        XCTAssertEqual(store2.totalSeconds, 1800)
+        XCTAssertEqual(store2.currentStreakDays(asOf: today), 3)
+        XCTAssertEqual(ReadingStatsStore.formatDuration(3900), "1 小时 5 分")
+    }
 }

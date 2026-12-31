@@ -6,6 +6,7 @@ struct BilingualReaderApp: App {
     @State private var settings = ReaderSettings()
     @State private var progressStore = ProgressStore()
     @State private var annotationStore = AnnotationStore()
+    @State private var statsStore = ReadingStatsStore()
     @State private var libraryStore = LibraryStore()
     @State private var speechManager = SpeechPlaybackManager()
     @State private var navigationPath: [ReaderLaunchTarget] = []
@@ -18,12 +19,19 @@ struct BilingualReaderApp: App {
                     libraryStore: libraryStore,
                     settings: settings,
                     progressStore: progressStore,
-                    annotationStore: annotationStore
+                    annotationStore: annotationStore,
+                    statsStore: statsStore
                 ) { target in
                     openTarget(target)
                 }
                 .navigationDestination(for: ReaderLaunchTarget.self) { target in
                     readerView(for: target)
+                        .onAppear {
+                            statsStore.beginSession(bookId: target.book.id)
+                        }
+                        .onDisappear {
+                            statsStore.endSession()
+                        }
                 }
             }
             .onAppear {
@@ -32,6 +40,9 @@ struct BilingualReaderApp: App {
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase != .active {
                     progressStore.flush()
+                    statsStore.endSession()
+                } else if let current = navigationPath.last {
+                    statsStore.beginSession(bookId: current.book.id)
                 }
             }
             .onOpenURL { url in

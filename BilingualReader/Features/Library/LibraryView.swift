@@ -1,16 +1,28 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
+    enum ShelfFilter: Hashable {
+        case all
+        case favorites
+        case category(String)
+    }
+
     @Bindable var libraryStore: LibraryStore
     @Bindable var settings: ReaderSettings
     @Bindable var progressStore: ProgressStore
     @Bindable var annotationStore: AnnotationStore
+    @Bindable var statsStore: ReadingStatsStore
 
     let onOpenTarget: (ReaderLaunchTarget) -> Void
 
+    @State private var selectedFilter: ShelfFilter = .all
+    @State private var searchText: String = ""
     @State private var showFileImporter = false
     @State private var showRepoSettings = false
+    @State private var showStatsSheet = false
+    @State private var editingCategoryBook: LibraryBook?
     @State private var alertMessage: String?
 
     private static let importContentTypes: [UTType] = {
@@ -32,74 +44,133 @@ struct LibraryView: View {
         return (book, session.format, prog)
     }
 
+    private var filteredBooks: [LibraryBook] {
+        let base: [LibraryBook]
+        switch selectedFilter {
+        case .all:
+            base = libraryStore.books
+        case .favorites:
+            base = libraryStore.books.filter(\.isFavorite)
+        case .category(let cat):
+            base = libraryStore.books.filter { $0.category == cat }
+        }
+
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            return base.sorted { lhs, rhs in
+                if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite && !rhs.isFavorite }
+                return lhs.updatedAt > rhs.updatedAt
+            }
+        }
+        return base.filter { book in
+            book.displayTitle.localizedCaseInsensitiveContains(query)
+                || book.titleEn.localizedCaseInsensitiveContains(query)
+                || book.authorDisplay.localizedCaseInsensitiveContains(query)
+                || book.category.localizedCaseInsensitiveContains(query)
+        }
+    }
+
     var body: some View {
         List {
-            if let item = continueReadingItem {
+            if let item = continueReadingItem, searchText.isEmpty {
                 continueReadingSection(book: item.book, format: item.format, progress: item.progress)
             }
 
-            syncBannerSection
+            if searchText.isEmpty {
+                statsAndSyncSection
+            }
+
+            filterChipsSection
 
             Section {
-                ForEach(libraryStore.books) { book in
-                    BookCardRow(
-                        book: book,
-                        isOfflineReady: libraryStore.hasAnyOfflineFormat(for: book),
-                        isFormatOffline: { format in
-                            libraryStore.isAvailableOffline(book: book, format: format)
-                        },
-                        progress: progressStore.latestProgress(for: book.id),
-                        annotationCount: annotationStore.highlights(for: book.id).count + annotationStore.bookmarks(for: book.id).count,
-                        downloadingBookKey: libraryStore.downloadingBookKey,
-                        onOpenPrimary: {
-                            openBook(book, format: book.primaryFormat)
-                        },
-                        onOpenFormat: { format in
-                            openBook(book, format: format)
-                        }
+                if filteredBooks.isEmpty {
+                    ContentUnavailableView(
+                        selectedFilter == .favorites ? "暂无收藏书籍" : "未找到匹配书目",
+                        systemImage: selectedFilter == .favorites ? "star" : "books.vertical",
+                        description: Text(selectedFilter == .favorites ? "长按任意书目卡片即可收藏到此处。" : "尝试切换分类筛选或导入新书。")
                     )
-                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
-                    .contextMenu {
-                        if book.assets.values.contains(where: { $0.remoteRepoPath != nil }) {
+                    .listRowBackground(Color.clear)
+                } else {
+                    ForEach(filteredBooks) { book in
+                        BookCardRow(
+                            book: book,
+                            coverURL: libraryStore.coverImageURL(for: book),
+                            isOfflineReady: libraryStore.hasAnyOfflineFormat(for: book),
+                            isFormatOffline: { format in
+                                libraryStore.isAvailableOffline(book: book, format: format)
+                            },
+                            progress: progressStore.latestProgress(for: book.id),
+                            annotationCount: annotationStore.highlights(for: book.id).count + annotationStore.bookmarks(for: book.id).count,
+                            readingSeconds: statsStore.seconds(for: book.id),
+                            downloadingBookKey: libraryStore.downloadingBookKey,
+                            onOpenPrimary: {
+                                openBook(book, format: book.primaryFormat)
+                            },
+                            onOpenFormat: { format in
+                                openBook(book, format: format)
+                            }
+                        )
+                        .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                        .contextMenu {
                             Button {
-                                Task { await libraryStore.downloadAllFormats(for: book, includePDF: false) }
+                                libraryStore.toggleFavorite(bookId: book.id)
                             } label: {
-                                Label("离线缓存阅读格式（JSON/HTML/EPUB/MD）", systemImage: "icloud.and.arrow.down")
+                                Label(book.isFavorite ? "取消收藏" : "收藏到置顶", systemImage: book.isFavorite ? "star.slash" : "star")
                             }
-                        }
-                        if book.hasAnyUpdate {
                             Button {
-                                openBook(book, format: book.primaryFormat, forceUpdate: true)
+                                editingCategoryBook = book
                             } label: {
-                                Label("拉取远端最新版本并打开", systemImage: "arrow.triangle.2.circlepath")
+                                Label(book.category.isEmpty ? "设置分类标签" : "修改分类（\(book.category)）", systemImage: "tag")
+                            }
+                            if book.assets.values.contains(where: { $0.remoteRepoPath != nil }) {
+                                Button {
+                                    Task { await libraryStore.downloadAllFormats(for: book, includePDF: false) }
+                                } label: {
+                                    Label("离线缓存阅读格式（JSON/HTML/EPUB/MD）", systemImage: "icloud.and.arrow.down")
+                                }
+                            }
+                            if book.hasAnyUpdate {
+                                Button {
+                                    openBook(book, format: book.primaryFormat, forceUpdate: true)
+                                } label: {
+                                    Label("拉取远端最新版本并打开", systemImage: "arrow.triangle.2.circlepath")
+                                }
+                            }
+                            Button {
+                                progressStore.removeAll(for: book.id)
+                            } label: {
+                                Label("重置阅读进度", systemImage: "arrow.counterclockwise")
+                            }
+                            if book.source != .bundled {
+                                Button(role: .destructive) {
+                                    libraryStore.removeBook(book)
+                                } label: {
+                                    Label("从书架移除", systemImage: "trash")
+                                }
                             }
                         }
-                        Button {
-                            progressStore.removeAll(for: book.id)
-                        } label: {
-                            Label("重置阅读进度", systemImage: "arrow.counterclockwise")
-                        }
-                        if book.source != .bundled {
-                            Button(role: .destructive) {
-                                libraryStore.removeBook(book)
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                            Button {
+                                libraryStore.toggleFavorite(bookId: book.id)
                             } label: {
-                                Label("从书架移除", systemImage: "trash")
+                                Label(book.isFavorite ? "取消收藏" : "收藏", systemImage: book.isFavorite ? "star.slash.fill" : "star.fill")
                             }
+                            .tint(.orange)
                         }
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if book.source != .bundled {
-                            Button(role: .destructive) {
-                                libraryStore.removeBook(book)
-                            } label: {
-                                Label("删除", systemImage: "trash")
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if book.source != .bundled {
+                                Button(role: .destructive) {
+                                    libraryStore.removeBook(book)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
                             }
                         }
                     }
                 }
             } header: {
                 HStack {
-                    Text("我的双语书架（\(libraryStore.books.count)）")
+                    Text("我的双语书架（\(filteredBooks.count)）")
                     Spacer()
                     Text("已缓存书目始终支持离线阅读")
                         .font(.caption2)
@@ -110,11 +181,19 @@ struct LibraryView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("双语阅读")
+        .searchable(text: $searchText, prompt: "搜索书名、作者或分类")
         .refreshable {
             await libraryStore.syncFromGitHub(forceRefresh: true)
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showStatsSheet = true
+                } label: {
+                    Image(systemName: "chart.bar.xaxis")
+                }
+                .accessibilityLabel("阅读统计")
+
                 Button {
                     Task { await libraryStore.syncFromGitHub(forceRefresh: true) }
                 } label: {
@@ -167,6 +246,22 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $showRepoSettings) {
             GitHubRepoSettingsSheet(libraryStore: libraryStore, settings: settings)
+        }
+        .sheet(isPresented: $showStatsSheet) {
+            ReadingStatsSheet(
+                statsStore: statsStore,
+                libraryStore: libraryStore,
+                progressStore: progressStore
+            )
+        }
+        .sheet(item: $editingCategoryBook) { book in
+            BookCategorySheet(
+                bookTitle: book.displayTitle,
+                currentCategory: book.category,
+                existingCategories: libraryStore.allCategories
+            ) { newCategory in
+                libraryStore.setCategory(newCategory, for: book.id)
+            }
         }
         .alert("提示", isPresented: Binding(
             get: { alertMessage != nil || libraryStore.errorMessage != nil },
@@ -222,15 +317,41 @@ struct LibraryView: View {
         }
     }
 
-    private var syncBannerSection: some View {
+    private var statsAndSyncSection: some View {
         Section {
+            // Compact Reading Stats Bar
+            Button {
+                showStatsSheet = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "flame.fill")
+                        .foregroundStyle(.orange)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("今日已读 \(ReadingStatsStore.formatDuration(statsStore.todaySeconds)) · 连续 \(statsStore.currentStreakDays()) 天")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Text("累计 \(ReadingStatsStore.formatDuration(statsStore.totalSeconds)) · 点击查看 7 天趋势")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 2)
+            }
+            .buttonStyle(.plain)
+
+            // GitHub Sync Row
             HStack(spacing: 12) {
                 Image(systemName: "arrow.triangle.2.circlepath.icloud")
-                    .font(.title2)
+                    .font(.title3)
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 34)
+                    .frame(width: 24)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(libraryStore.repoConfig.displaySlug)
                         .font(.subheadline.weight(.semibold))
                     if let status = libraryStore.syncStatusMessage {
@@ -242,7 +363,7 @@ struct LibraryView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("下拉或点击右上角刷新，自动同步最新翻译书目")
+                        Text("下拉或点刷新，同步最新翻译书目")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -256,14 +377,55 @@ struct LibraryView: View {
                     Text(libraryStore.isSyncing ? "同步中" : "刷新")
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 5)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .disabled(libraryStore.isSyncing)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
         }
+    }
+
+    private var filterChipsSection: some View {
+        Section {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    filterChip(title: "全部", icon: nil, filter: .all)
+                    filterChip(title: "收藏", icon: "star.fill", filter: .favorites)
+                    ForEach(libraryStore.allCategories, id: \.self) { cat in
+                        filterChip(title: cat, icon: "tag", filter: .category(cat))
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+        .listRowBackground(Color.clear)
+    }
+
+    private func filterChip(title: String, icon: String?, filter: ShelfFilter) -> some View {
+        let isSelected = selectedFilter == filter
+        return Button {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                selectedFilter = filter
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.caption2)
+                        .foregroundStyle(isSelected ? .white : (filter == .favorites ? .orange : .secondary))
+                }
+                Text(title)
+                    .font(.caption.weight(isSelected ? .semibold : .regular))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(isSelected ? Color.accentColor : Color(.secondarySystemGroupedBackground), in: Capsule())
+            .foregroundStyle(isSelected ? .white : .primary)
+        }
+        .buttonStyle(.plain)
     }
 
     private func openBook(_ book: LibraryBook, format: BookFormat, forceUpdate: Bool = false) {
@@ -284,10 +446,12 @@ struct LibraryView: View {
 
 private struct BookCardRow: View {
     let book: LibraryBook
+    let coverURL: URL?
     let isOfflineReady: Bool
     let isFormatOffline: (BookFormat) -> Bool
     let progress: ReadingProgress?
     let annotationCount: Int
+    let readingSeconds: Int
     let downloadingBookKey: String?
     let onOpenPrimary: () -> Void
     let onOpenFormat: (BookFormat) -> Void
@@ -304,6 +468,21 @@ private struct BookCardRow: View {
                                 .font(.headline)
                                 .foregroundStyle(.primary)
                                 .lineLimit(2)
+
+                            if book.isFavorite {
+                                Image(systemName: "star.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                            }
+
+                            if !book.category.isEmpty {
+                                Text(book.category)
+                                    .font(.caption2)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                    .foregroundStyle(Color.accentColor)
+                            }
 
                             if book.hasAnyUpdate {
                                 Text("更新")
@@ -345,7 +524,13 @@ private struct BookCardRow: View {
                             }
 
                             if annotationCount > 0 {
-                                Text("· \(annotationCount) 条笔记")
+                                Text("· \(annotationCount) 笔记")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            if readingSeconds >= 60 {
+                                Text("· \(ReadingStatsStore.formatDuration(readingSeconds))")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -416,41 +601,134 @@ private struct BookCardRow: View {
         }
     }
 
+    @ViewBuilder
     private var bookCoverThumb: some View {
-        ZStack(alignment: .bottomLeading) {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(
-                    LinearGradient(
-                        colors: coverColors,
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+        if let coverURL, let uiImage = UIImage(contentsOfFile: coverURL.path) {
+            Image(uiImage: uiImage)
+                .resizable()
+                .scaledToFill()
                 .frame(width: 54, height: 74)
-                .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.14), radius: 3, y: 2)
+        } else {
+            ZStack(alignment: .bottomLeading) {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(
+                        LinearGradient(
+                            colors: coverColors,
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 54, height: 74)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.15))
+                            .frame(width: 4)
+                            .padding(.leading, 4)
+                    }
+                    .shadow(color: .black.opacity(0.14), radius: 3, y: 2)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(book.primaryFormat.shortBadge)
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.85))
-                Spacer()
-                Text(String(book.displayTitle.prefix(4)))
-                    .font(.system(size: 10, weight: .bold, design: .serif))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(book.primaryFormat.shortBadge)
+                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.85))
+                    Spacer()
+                    Text(String(book.displayTitle.prefix(4)))
+                        .font(.system(size: 10, weight: .bold, design: .serif))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                }
+                .padding(.leading, 10)
+                .padding(.trailing, 5)
+                .padding(.vertical, 6)
+                .frame(width: 54, height: 74, alignment: .topLeading)
             }
-            .padding(6)
-            .frame(width: 54, height: 74, alignment: .topLeading)
         }
     }
 
     private var coverColors: [Color] {
-        switch book.source {
-        case .bundled: return [Color(red: 0.16, green: 0.34, blue: 0.56), Color(red: 0.10, green: 0.21, blue: 0.38)]
-        case .github: return [Color(red: 0.20, green: 0.44, blue: 0.42), Color(red: 0.11, green: 0.27, blue: 0.28)]
-        case .imported: return [Color(red: 0.48, green: 0.32, blue: 0.22), Color(red: 0.32, green: 0.20, blue: 0.14)]
+        let palettes: [[Color]] = [
+            [Color(red: 0.16, green: 0.34, blue: 0.56), Color(red: 0.10, green: 0.21, blue: 0.38)], // Navy
+            [Color(red: 0.18, green: 0.43, blue: 0.40), Color(red: 0.10, green: 0.26, blue: 0.26)], // Forest Teal
+            [Color(red: 0.52, green: 0.24, blue: 0.24), Color(red: 0.33, green: 0.14, blue: 0.16)], // Burgundy
+            [Color(red: 0.48, green: 0.34, blue: 0.20), Color(red: 0.30, green: 0.20, blue: 0.12)], // Leather Amber
+            [Color(red: 0.30, green: 0.26, blue: 0.50), Color(red: 0.18, green: 0.16, blue: 0.34)]  // Slate Indigo
+        ]
+        let hash = abs(book.slug.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) })
+        return palettes[hash % palettes.count]
+    }
+}
+
+private struct BookCategorySheet: View {
+    let bookTitle: String
+    @State private var category: String
+    let existingCategories: [String]
+    let onSave: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private let presets = ["哲学", "文学", "历史", "心理学", "技术文档", "经济"]
+
+    init(bookTitle: String, currentCategory: String, existingCategories: [String], onSave: @escaping (String) -> Void) {
+        self.bookTitle = bookTitle
+        self._category = State(initialValue: currentCategory)
+        self.existingCategories = existingCategories
+        self.onSave = onSave
+    }
+
+    private var quickOptions: [String] {
+        Array(Set(presets + existingCategories)).sorted()
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("自定义分类") {
+                    TextField("输入分类名称（留空则清除分类）", text: $category)
+                }
+
+                Section("快捷分类") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(quickOptions, id: \.self) { opt in
+                                Button {
+                                    category = opt
+                                } label: {
+                                    Text(opt)
+                                        .font(.caption.weight(category == opt ? .semibold : .regular))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            category == opt ? Color.accentColor : Color(.secondarySystemFill),
+                                            in: Capsule()
+                                        )
+                                        .foregroundStyle(category == opt ? .white : .primary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .navigationTitle("分类 · \(bookTitle)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("保存") {
+                        onSave(category)
+                        dismiss()
+                    }
+                    .bold()
+                }
+            }
         }
+        .presentationDetents([.fraction(0.42), .medium])
     }
 }
 
@@ -496,17 +774,17 @@ private struct GitHubRepoSettingsSheet: View {
                 } header: {
                     Text("GitHub 书库仓库")
                 } footer: {
-                    Text("自动扫描仓库中每个 <book-slug>/dist/book.json、*.html、*.epub、*-Bilingual.md 与 source/*.pdf（PDF 按需下载，不占用同步流量）。")
+                    Text("自动扫描仓库中每个 <book-slug>/dist/book.json、*.html、*.epub、*-Bilingual.md、*-Bilingual.adoc 与 source/*.pdf（PDF 按需下载，不占用同步流量）。")
                 }
 
                 Section {
-                    SecureField("可选：GitHub Token（私有仓库或提额）", text: $token)
+                    SecureField("可选：GitHub Token（安全存储于系统 Keychain）", text: $token)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 } header: {
                     Text("访问令牌（可选）")
                 } footer: {
-                    Text("公开仓库无需填写；如需同步私有仓库或避免 60 次/小时匿名限流，可填写只读 Fine-grained Token。")
+                    Text("公开仓库无需填写；令牌安全保存在系统 Keychain 中，不以明文写入 UserDefaults。")
                 }
 
                 Section {

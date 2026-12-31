@@ -1,0 +1,93 @@
+name: Release Unsigned IPA
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version label (defaults to Info.plist version or tag)"
+        required: false
+        default: ""
+      publish_release:
+        description: "Create a GitHub Release when triggered manually"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-unsigned-ipa:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Determine release version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            RAW_VER="${GITHUB_REF_NAME#v}"
+            TAG_NAME="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            RAW_VER="${{ inputs.version }}"
+            RAW_VER="${RAW_VER#v}"
+            TAG_NAME="v${RAW_VER}"
+          else
+            RAW_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' BilingualReader/Info.plist)"
+            TAG_NAME="v${RAW_VER}"
+          fi
+          echo "version=${RAW_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "ipa_name=BilingualReader-${RAW_VER}-unsigned.ipa" >> "$GITHUB_OUTPUT"
+
+      - name: Build unsigned IPA
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          IPA_NAME: ${{ steps.meta.outputs.ipa_name }}
+        run: |
+          chmod +x scripts/build_unsigned_ipa.sh
+          ./scripts/build_unsigned_ipa.sh
+
+      - name: Verify IPA contents
+        run: |
+          IPA_PATH="build/ipa/${{ steps.meta.outputs.ipa_name }}"
+          unzip -l "${IPA_PATH}" | head -n 30
+          unzip -t "${IPA_PATH}" >/dev/null
+          cat "${IPA_PATH}.sha256"
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BilingualReader-${{ steps.meta.outputs.version }}-unsigned-ipa
+          path: |
+            build/ipa/${{ steps.meta.outputs.ipa_name }}
+            build/ipa/${{ steps.meta.outputs.ipa_name }}.sha256
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag' || inputs.publish_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "BilingualReader ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          body: |
+            ## 未签名 iOS 安装包（Unsigned IPA）
+
+            - **文件**：`${{ steps.meta.outputs.ipa_name }}`
+            - **适用设备**：iPhone / iPad（`iOS 17.0+`，`arm64`）
+            - **安装方式**：使用 [SideStore](https://sidestore.io/)、[AltStore](https://altstore.io/)、[Sideloadly](https://sideloadly.io/) 或 TrollStore 导入签名安装。
+
+            > 本包为未签名构建产物，适合无付费 Apple Developer 账号的个人自签安装使用。
+          files: |
+            build/ipa/${{ steps.meta.outputs.ipa_name }}
+            build/ipa/${{ steps.meta.outputs.ipa_name }}.sha256

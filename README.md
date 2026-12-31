@@ -40,4 +40,18 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   -sdk iphonesimulator \
   -configuration Debug \
   build
+
+# 本地一键打包未签名 .ipa（供 SideStore / AltStore / Sideloadly / TrollStore 自签安装）
+./scripts/build_unsigned_ipa.sh
+# 产物位于 build/ipa/BilingualReader-<version>-unsigned.ipa 与 .sha256
 ```
+
+## GitHub Actions 自动发布未签名 IPA
+
+已内置 [.github/workflows/release-unsigned-ipa.yml](.github/workflows/release-unsigned-ipa.yml)：
+- **打 Tag 自动发 Release**：
+  ```bash
+  git tag v1.0.0 && git push origin v1.0.0
+  ```
+  Actions 将在 `macos-15` 上构建 `arm64` Release 未签名 `.ipa`，自动上传 Workflow Artifact 并创建带 `.ipa` 和 `.sha256` 附件的 GitHub Release。
+- **手动触发构建**：在 GitHub 仓库 `Actions → Release Unsigned IPA → Run workflow` 中随时构建并下载 `.ipa` 产物。

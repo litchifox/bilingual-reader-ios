@@ -5,6 +5,7 @@ struct BilingualReaderApp: App {
     @State private var settings = ReaderSettings()
     @State private var progressStore = ProgressStore()
     @State private var libraryStore = LibraryStore()
+    @State private var speechManager = SpeechPlaybackManager()
     @State private var navigationPath: [ReaderLaunchTarget] = []
 
     var body: some Scene {
@@ -40,7 +41,8 @@ struct BilingualReaderApp: App {
                 bookId: target.book.id,
                 fileURL: target.fileURL,
                 settings: settings,
-                progressStore: progressStore
+                progressStore: progressStore,
+                speechManager: speechManager
             )
         case .html:
             HTMLReaderView(
@@ -63,7 +65,8 @@ struct BilingualReaderApp: App {
                 title: target.book.displayTitle,
                 fileURL: target.fileURL,
                 settings: settings,
-                progressStore: progressStore
+                progressStore: progressStore,
+                speechManager: speechManager
             )
         }
     }

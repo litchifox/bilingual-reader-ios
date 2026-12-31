@@ -153,4 +153,36 @@ final class BilingualReaderTests: XCTestCase {
         XCTAssertEqual(restored?.blockId, "ch03-b005")
         XCTAssertEqual(restored?.percentText, "21%")
     }
+
+    func testSpeechTextCleanerAndQueueBuilding() {
+        let cleaned = SpeechTextCleaner.cleanForSpeech("What did Solomon[^ch02-1] know about *ennui* and **happiness**?\nLine two.")
+        XCTAssertEqual(cleaned, "What did Solomon know about ennui and happiness? Line two.")
+
+        let blocks = [
+            SpeakableBlock(id: "b1", en: "Hello *world*[^fn-1].", zh: "你好世界[^fn-1]。"),
+            SpeakableBlock(id: "b2", en: "Second paragraph.", zh: "第二段。")
+        ]
+
+        let bilingualQueue = SpeechTextCleaner.buildQueue(blocks: blocks, mode: .bilingual)
+        XCTAssertEqual(bilingualQueue.count, 4)
+        XCTAssertEqual(bilingualQueue[0].language, .en)
+        XCTAssertEqual(bilingualQueue[0].text, "Hello world.")
+        XCTAssertEqual(bilingualQueue[1].language, .zh)
+        XCTAssertEqual(bilingualQueue[1].text, "你好世界。")
+        XCTAssertEqual(bilingualQueue[2].blockId, "b2")
+
+        let enOnly = SpeechTextCleaner.buildQueue(blocks: blocks, mode: .en, startingAtBlockIndex: 1)
+        XCTAssertEqual(enOnly.count, 1)
+        XCTAssertEqual(enOnly[0].blockId, "b2")
+
+        let zhOnly = SpeechTextCleaner.buildQueue(blocks: blocks, mode: .zh)
+        XCTAssertEqual(zhOnly.count, 2)
+        XCTAssertTrue(zhOnly.allSatisfy { $0.language == .zh })
+
+        let slowRate = SpeechTextCleaner.avSpeechRate(forSpeedMultiplier: 0.75)
+        let normalRate = SpeechTextCleaner.avSpeechRate(forSpeedMultiplier: 1.0)
+        let fastRate = SpeechTextCleaner.avSpeechRate(forSpeedMultiplier: 1.5)
+        XCTAssertLessThan(slowRate, normalRate)
+        XCTAssertLessThan(normalRate, fastRate)
+    }
 }

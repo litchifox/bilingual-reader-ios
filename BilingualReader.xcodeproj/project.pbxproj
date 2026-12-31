@@ -20,6 +20,7 @@
 		8949FF7C3C557EF675F9E75E /* TOCSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4239895F84DCFD5C088EC2DC /* TOCSheetView.swift */; };
 		B96B2DA5AC090D5D02A01820 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75884D62793F60590BDF7769 /* LibraryView.swift */; };
 		735A5F44B867D98511EAF3D1 /* MarkdownReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F5BC92BCDC081A61EC225E6 /* MarkdownReaderView.swift */; };
+		417BA40E4B4638A029E2A9F6 /* SpeechPlayerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9890097553D62CD2808DF80F /* SpeechPlayerBar.swift */; };
 		81AD0C91575C04CE44FAC330 /* BookSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E10909D9EF7910B384F5394 /* BookSchema.swift */; };
 		BD47F2F381FCE64810529CDC /* LibraryItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B953E8A5E8E5FD74F34EE83B /* LibraryItem.swift */; };
 		F7A5CC79A14BC45D85FF1E6B /* ReaderSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67704351BBC9ED963F1F649A /* ReaderSettings.swift */; };
@@ -30,6 +31,7 @@
 		92DD64562FAC7B06C17F6D38 /* InlineMarkupParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD70CB585E656717E081E1BB /* InlineMarkupParser.swift */; };
 		AAC936EFEF7B049E50B3E70E /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C019C522D1590AA15AE77E9B /* LibraryStore.swift */; };
 		1219A15DFBC3B989D69F8A0F /* ProgressStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9F6E56A47B485BE37C71590 /* ProgressStore.swift */; };
+		E8DE2DF9AE61C200C507FF2C /* SpeechPlaybackManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 971A2CB33A9A659536A3501E /* SpeechPlaybackManager.swift */; };
 		59C8C8C5245C372160C2E992 /* ZIPExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE7AF5058F2A0730C4B3204F /* ZIPExtractor.swift */; };
 		25A5A5AE6F0F6C58F2554D35 /* InteractiveTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E42E215BFA6C96725DA9A71 /* InteractiveTextView.swift */; };
 		1B19CFE19810C855C560FAA0 /* ReaderWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9184D4405DFCCE97FECF73 /* ReaderWebView.swift */; };
@@ -63,6 +65,7 @@
 		4239895F84DCFD5C088EC2DC /* TOCSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TOCSheetView.swift"; path = "BilingualReader/Features/JSONReader/TOCSheetView.swift"; sourceTree = SOURCE_ROOT; };
 		75884D62793F60590BDF7769 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryView.swift"; path = "BilingualReader/Features/Library/LibraryView.swift"; sourceTree = SOURCE_ROOT; };
 		0F5BC92BCDC081A61EC225E6 /* MarkdownReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MarkdownReaderView.swift"; path = "BilingualReader/Features/MarkdownReader/MarkdownReaderView.swift"; sourceTree = SOURCE_ROOT; };
+		9890097553D62CD2808DF80F /* SpeechPlayerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SpeechPlayerBar.swift"; path = "BilingualReader/Features/Speech/SpeechPlayerBar.swift"; sourceTree = SOURCE_ROOT; };
 		3E10909D9EF7910B384F5394 /* BookSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BookSchema.swift"; path = "BilingualReader/Models/BookSchema.swift"; sourceTree = SOURCE_ROOT; };
 		B953E8A5E8E5FD74F34EE83B /* LibraryItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryItem.swift"; path = "BilingualReader/Models/LibraryItem.swift"; sourceTree = SOURCE_ROOT; };
 		67704351BBC9ED963F1F649A /* ReaderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReaderSettings.swift"; path = "BilingualReader/Models/ReaderSettings.swift"; sourceTree = SOURCE_ROOT; };
@@ -73,6 +76,7 @@
 		AD70CB585E656717E081E1BB /* InlineMarkupParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "InlineMarkupParser.swift"; path = "BilingualReader/Services/InlineMarkupParser.swift"; sourceTree = SOURCE_ROOT; };
 		C019C522D1590AA15AE77E9B /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryStore.swift"; path = "BilingualReader/Services/LibraryStore.swift"; sourceTree = SOURCE_ROOT; };
 		E9F6E56A47B485BE37C71590 /* ProgressStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ProgressStore.swift"; path = "BilingualReader/Services/ProgressStore.swift"; sourceTree = SOURCE_ROOT; };
+		971A2CB33A9A659536A3501E /* SpeechPlaybackManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SpeechPlaybackManager.swift"; path = "BilingualReader/Services/SpeechPlaybackManager.swift"; sourceTree = SOURCE_ROOT; };
 		BE7AF5058F2A0730C4B3204F /* ZIPExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ZIPExtractor.swift"; path = "BilingualReader/Services/ZIPExtractor.swift"; sourceTree = SOURCE_ROOT; };
 		1E42E215BFA6C96725DA9A71 /* InteractiveTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "InteractiveTextView.swift"; path = "BilingualReader/UIKitBridges/InteractiveTextView.swift"; sourceTree = SOURCE_ROOT; };
 		6B9184D4405DFCCE97FECF73 /* ReaderWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReaderWebView.swift"; path = "BilingualReader/UIKitBridges/ReaderWebView.swift"; sourceTree = SOURCE_ROOT; };
@@ -137,6 +141,7 @@
 				4239895F84DCFD5C088EC2DC /* TOCSheetView.swift */,
 				75884D62793F60590BDF7769 /* LibraryView.swift */,
 				0F5BC92BCDC081A61EC225E6 /* MarkdownReaderView.swift */,
+				9890097553D62CD2808DF80F /* SpeechPlayerBar.swift */,
 				3E10909D9EF7910B384F5394 /* BookSchema.swift */,
 				B953E8A5E8E5FD74F34EE83B /* LibraryItem.swift */,
 				67704351BBC9ED963F1F649A /* ReaderSettings.swift */,
@@ -147,6 +152,7 @@
 				AD70CB585E656717E081E1BB /* InlineMarkupParser.swift */,
 				C019C522D1590AA15AE77E9B /* LibraryStore.swift */,
 				E9F6E56A47B485BE37C71590 /* ProgressStore.swift */,
+				971A2CB33A9A659536A3501E /* SpeechPlaybackManager.swift */,
 				BE7AF5058F2A0730C4B3204F /* ZIPExtractor.swift */,
 				1E42E215BFA6C96725DA9A71 /* InteractiveTextView.swift */,
 				6B9184D4405DFCCE97FECF73 /* ReaderWebView.swift */,
@@ -280,6 +286,7 @@
 				8949FF7C3C557EF675F9E75E /* TOCSheetView.swift in Sources */,
 				B96B2DA5AC090D5D02A01820 /* LibraryView.swift in Sources */,
 				735A5F44B867D98511EAF3D1 /* MarkdownReaderView.swift in Sources */,
+				417BA40E4B4638A029E2A9F6 /* SpeechPlayerBar.swift in Sources */,
 				81AD0C91575C04CE44FAC330 /* BookSchema.swift in Sources */,
 				BD47F2F381FCE64810529CDC /* LibraryItem.swift in Sources */,
 				F7A5CC79A14BC45D85FF1E6B /* ReaderSettings.swift in Sources */,
@@ -290,6 +297,7 @@
 				92DD64562FAC7B06C17F6D38 /* InlineMarkupParser.swift in Sources */,
 				AAC936EFEF7B049E50B3E70E /* LibraryStore.swift in Sources */,
 				1219A15DFBC3B989D69F8A0F /* ProgressStore.swift in Sources */,
+				E8DE2DF9AE61C200C507FF2C /* SpeechPlaybackManager.swift in Sources */,
 				59C8C8C5245C372160C2E992 /* ZIPExtractor.swift in Sources */,
 				25A5A5AE6F0F6C58F2554D35 /* InteractiveTextView.swift in Sources */,
 				1B19CFE19810C855C560FAA0 /* ReaderWebView.swift in Sources */,

@@ -3,6 +3,7 @@ import SwiftUI
 struct JSONReaderView: View {
     @State private var viewModel: JSONReaderViewModel
     @Bindable var settings: ReaderSettings
+    @Bindable var speechManager: SpeechPlaybackManager
 
     @State private var showTOC = false
     @State private var showSettings = false
@@ -10,11 +11,18 @@ struct JSONReaderView: View {
     @State private var lookupTerm: DictionaryTerm?
     @State private var chromeVisible = true
 
-    init(bookId: String, fileURL: URL, settings: ReaderSettings, progressStore: ProgressStore) {
+    init(
+        bookId: String,
+        fileURL: URL,
+        settings: ReaderSettings,
+        progressStore: ProgressStore,
+        speechManager: SpeechPlaybackManager
+    ) {
         self._viewModel = State(
             initialValue: JSONReaderViewModel(bookId: bookId, fileURL: fileURL, progressStore: progressStore)
         )
         self.settings = settings
+        self.speechManager = speechManager
     }
 
     private var palette: ThemePalette { settings.palette }
@@ -50,6 +58,14 @@ struct JSONReaderView: View {
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
+                    toggleSpeechFromCurrentPosition()
+                } label: {
+                    Image(systemName: speechManager.isActive ? (speechManager.isPlaying ? "speaker.wave.2.fill" : "speaker.slash") : "headphones")
+                        .foregroundStyle(speechManager.isActive ? palette.accentColor : .primary)
+                }
+                .accessibilityLabel("语音朗读")
+
+                Button {
                     showTOC = true
                 } label: {
                     Image(systemName: "list.bullet")
@@ -70,6 +86,7 @@ struct JSONReaderView: View {
         }
         .onDisappear {
             viewModel.flushProgress()
+            speechManager.onChapterFinished = nil
         }
         .sheet(isPresented: $showTOC) {
             if let book = viewModel.book {
@@ -117,6 +134,9 @@ struct JSONReaderView: View {
                         BlockRowView(
                             block: block,
                             settings: settings,
+                            activeSpeechLanguage: speechManager.isActive && speechManager.currentBlockId == block.id
+                                ? speechManager.currentLanguage
+                                : nil,
                             onWordTap: { word in
                                 lookupTerm = DictionaryTerm(term: word)
                             },
@@ -129,6 +149,9 @@ struct JSONReaderView: View {
                                 withAnimation(.easeInOut(duration: 0.2)) {
                                     chromeVisible.toggle()
                                 }
+                            },
+                            onSpeakFromHere: {
+                                startSpeech(fromBlockId: block.id)
                             }
                         )
                         .id(block.id)
@@ -160,6 +183,18 @@ struct JSONReaderView: View {
                     }
                 }
             }
+            .onChange(of: speechManager.currentBlockId) { _, spokenBlockId in
+                guard speechManager.isActive, let spokenBlockId else { return }
+                viewModel.recordVisibleBlock(spokenBlockId)
+                withAnimation(.easeInOut(duration: 0.28)) {
+                    proxy.scrollTo(spokenBlockId, anchor: .center)
+                }
+            }
+            .onChange(of: viewModel.currentChapterIndex) { _, _ in
+                if speechManager.isActive {
+                    startSpeech(fromBlockId: nil)
+                }
+            }
             .onAppear {
                 if let targetId = viewModel.pendingScrollBlockId {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
@@ -170,10 +205,47 @@ struct JSONReaderView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if chromeVisible {
-                bottomStatusBar(book: book, chapter: chapter)
+            VStack(spacing: 0) {
+                if speechManager.isActive {
+                    SpeechPlayerBar(speechManager: speechManager, palette: palette)
+                }
+                if chromeVisible {
+                    bottomStatusBar(book: book, chapter: chapter)
+                }
             }
         }
+    }
+
+    private func toggleSpeechFromCurrentPosition() {
+        if speechManager.isActive {
+            speechManager.togglePlayPause()
+        } else {
+            startSpeech(fromBlockId: viewModel.currentBlockId, syncReadingMode: true)
+        }
+    }
+
+    private func startSpeech(fromBlockId blockId: String?, syncReadingMode: Bool = false) {
+        guard let book = viewModel.book, let chapter = viewModel.currentChapter else { return }
+        let speakables = chapter.blocks
+            .filter { $0.type != .divider }
+            .map { SpeakableBlock(id: $0.id, en: $0.en, zh: $0.zh) }
+
+        speechManager.onChapterFinished = { [weak viewModel] in
+            guard let viewModel, viewModel.hasNextChapter else {
+                speechManager.stop()
+                return
+            }
+            viewModel.goToNextChapter()
+        }
+
+        speechManager.start(
+            bookTitle: book.title.zh.isEmpty ? book.title.en : book.title.zh,
+            chapterTitle: settings.readingMode == .en ? chapter.title.en : chapter.title.zh,
+            author: book.author.zh.isEmpty ? book.author.en : book.author.zh,
+            blocks: speakables,
+            startingAtBlockId: blockId,
+            preferredMode: syncReadingMode ? SpeechLanguageMode(from: settings.readingMode) : nil
+        )
     }
 
     private func bookHeroHeader(book: StructuredBook) -> some View {

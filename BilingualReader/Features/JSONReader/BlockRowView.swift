@@ -3,11 +3,15 @@ import SwiftUI
 struct BlockRowView: View {
     let block: BookBlock
     let settings: ReaderSettings
+    var activeSpeechLanguage: SpeechLanguage? = nil
     let onWordTap: (String) -> Void
     let onFootnoteTap: (String) -> Void
     let onBackgroundTap: () -> Void
+    var onSpeakFromHere: (() -> Void)? = nil
 
     private var palette: ThemePalette { settings.palette }
+    private var isSpeakingEn: Bool { activeSpeechLanguage == .en }
+    private var isSpeakingZh: Bool { activeSpeechLanguage == .zh }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -26,6 +30,27 @@ struct BlockRowView: View {
 
             if !block.footnotes.isEmpty {
                 footnoteBadges
+            }
+        }
+        .padding(.vertical, activeSpeechLanguage != nil ? 6 : 0)
+        .padding(.horizontal, activeSpeechLanguage != nil ? 6 : 0)
+        .background(
+            activeSpeechLanguage != nil
+            ? palette.accentColor.opacity(0.06)
+            : Color.clear,
+            in: RoundedRectangle(cornerRadius: 10)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(activeSpeechLanguage != nil ? palette.accentColor.opacity(0.35) : .clear, lineWidth: 1)
+        )
+        .contextMenu {
+            if let onSpeakFromHere {
+                Button {
+                    onSpeakFromHere()
+                } label: {
+                    Label("从本段开始语音朗读", systemImage: "speaker.wave.2")
+                }
             }
         }
         .padding(.bottom, block.type == .heading ? 6 : settings.paragraphSpacing)
@@ -156,15 +181,17 @@ struct BlockRowView: View {
                         .padding(.vertical, 10)
                         .padding(.horizontal, 13)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.secondaryBgColor)
+                        .background(isSpeakingEn ? palette.accentColor.opacity(0.12) : palette.secondaryBgColor)
                         .overlay(alignment: .leading) {
                             Rectangle()
-                                .fill(palette.quoteBarColor)
-                                .frame(width: 3)
+                                .fill(isSpeakingEn ? palette.accentColor : palette.quoteBarColor)
+                                .frame(width: isSpeakingEn ? 4 : 3)
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 } else {
                     enText
+                        .padding(isSpeakingEn ? 6 : 0)
+                        .background(isSpeakingEn ? palette.accentColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 8))
                 }
             }
 
@@ -182,6 +209,8 @@ struct BlockRowView: View {
                     onFootnoteTap: onFootnoteTap,
                     onBackgroundTap: onBackgroundTap
                 )
+                .padding(isSpeakingZh ? 8 : 0)
+                .background(isSpeakingZh ? palette.accentColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 8))
             }
         }
     }

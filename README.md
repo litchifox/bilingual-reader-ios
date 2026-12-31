@@ -15,7 +15,11 @@
    - **EPUB 3**：内置基于系统 `Compression` 框架的纯 Swift ZIP 解压器与 `XMLParser`（支持 `container.xml`、`content.opf`、`nav.xhtml` 与 `toc.ncx`），支持导入与阅读任意本地 `.epub`。
 3. **双语 Markdown 查看器**
    - 支持直接导入与渲染 `.md` 文件，一键切换 **阅读视图 / 源码视图**（源码视图支持行号、关键词搜索与复制）。
-4. **GitHub 书库一键同步**
+4. **双语语音朗读（TTS）**
+   - 基于系统 `AVSpeechSynthesizer` + `AVAudioSession`（支持后台播放与锁屏/AirPods 控制），零第三方依赖。
+   - 支持 **英中交替 / 仅英文 / 仅中文** 三种朗读模式、0.70x–1.50x 语速调节、系统增强/高音质中英文音色选择与睡眠定时（15/30/60 分钟或本章后停止）。
+   - 朗读时高亮当前英文/中文段落并自动滚动跟随，支持长按任意段落「从本段开始语音朗读」以及章末自动连播下一章。
+5. **GitHub 书库一键同步**
    - 默认对接 `litchifox/bilingual-books`（`main` 分支，可在书架右上角设置中修改仓库或填写可选 Token）。
    - 通过单次 GitHub Git Trees API（支持 `ETag` 增量校验）自动扫描仓库下所有 `<book-slug>/dist/book.json`、`*.html`、`*.epub` 与 `*-Bilingual.md`；新翻译的书推送到仓库后，在手机书架下拉或点击刷新即可自动同步阅读。
 

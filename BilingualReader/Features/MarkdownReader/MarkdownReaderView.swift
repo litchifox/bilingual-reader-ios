@@ -12,6 +12,7 @@ struct MarkdownReaderView: View {
     let fileURL: URL
     @Bindable var settings: ReaderSettings
     let progressStore: ProgressStore
+    @Bindable var speechManager: SpeechPlaybackManager
 
     @State private var rawText: String = ""
     @State private var document: ParsedMarkdownDocument?
@@ -66,6 +67,14 @@ struct MarkdownReaderView: View {
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if viewStyle == .rendered {
+                    Button {
+                        toggleMarkdownSpeech()
+                    } label: {
+                        Image(systemName: speechManager.isActive ? (speechManager.isPlaying ? "speaker.wave.2.fill" : "speaker.slash") : "headphones")
+                            .foregroundStyle(speechManager.isActive ? palette.accentColor : .primary)
+                    }
+                    .accessibilityLabel("语音朗读")
+
                     Button {
                         showTOC = true
                     } label: {
@@ -131,7 +140,14 @@ struct MarkdownReaderView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(filteredNodes) { node in
+                        let isSpeakingNode = speechManager.isActive && speechManager.currentBlockId == node.id
                         markdownNodeView(node: node, doc: doc)
+                            .padding(isSpeakingNode ? 6 : 0)
+                            .background(isSpeakingNode ? palette.accentColor.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke(isSpeakingNode ? palette.accentColor.opacity(0.35) : .clear, lineWidth: 1)
+                            )
                             .id(node.id)
                             .onAppear {
                                 currentVisibleId = node.id
@@ -152,6 +168,12 @@ struct MarkdownReaderView: View {
                     pendingScrollId = nil
                 }
             }
+            .onChange(of: speechManager.currentBlockId) { _, spokenId in
+                guard speechManager.isActive, let spokenId else { return }
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    proxy.scrollTo(spokenId, anchor: .center)
+                }
+            }
             .onAppear {
                 if let saved = progressStore.progress(for: bookId, format: .markdown),
                    let savedId = saved.blockId {
@@ -162,25 +184,59 @@ struct MarkdownReaderView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 12) {
-                Picker("语言", selection: $settings.readingMode) {
-                    ForEach(ReadingMode.allCases) { mode in
-                        Text(mode.shortLabel).tag(mode)
-                    }
+            VStack(spacing: 0) {
+                if speechManager.isActive {
+                    SpeechPlayerBar(speechManager: speechManager, palette: palette)
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 156)
+                HStack(spacing: 12) {
+                    Picker("语言", selection: $settings.readingMode) {
+                        ForEach(ReadingMode.allCases) { mode in
+                            Text(mode.shortLabel).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 156)
 
-                Spacer()
+                    Spacer()
 
-                Text("MD · \(doc.headings.count) 节")
-                    .font(.caption2)
-                    .foregroundStyle(palette.mutedColor)
+                    Text("MD · \(doc.headings.count) 节")
+                        .font(.caption2)
+                        .foregroundStyle(palette.mutedColor)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(.ultraThinMaterial)
         }
+    }
+
+    private func toggleMarkdownSpeech() {
+        if speechManager.isActive {
+            speechManager.togglePlayPause()
+            return
+        }
+        guard let doc = document else { return }
+        let speakables: [SpeakableBlock] = doc.nodes.compactMap { node in
+            switch node.kind {
+            case .heading(_, let text):
+                return SpeakableBlock(id: node.id, en: "", zh: text)
+            case .blockquote(let text):
+                return SpeakableBlock(id: node.id, en: text, zh: "")
+            case .paragraph(let text), .listItem(let text):
+                return SpeakableBlock(id: node.id, en: "", zh: text)
+            case .horizontalRule:
+                return nil
+            }
+        }
+        speechManager.onChapterFinished = nil
+        speechManager.start(
+            bookTitle: title,
+            chapterTitle: doc.title.isEmpty ? title : doc.title,
+            author: "",
+            blocks: speakables,
+            startingAtBlockId: currentVisibleId,
+            preferredMode: SpeechLanguageMode(from: settings.readingMode)
+        )
     }
 
     @ViewBuilder

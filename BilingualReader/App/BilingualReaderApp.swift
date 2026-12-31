@@ -81,7 +81,8 @@ struct BilingualReaderApp: App {
                 settings: settings,
                 progressStore: progressStore,
                 annotationStore: annotationStore,
-                speechManager: speechManager
+                speechManager: speechManager,
+                libraryStore: libraryStore
             )
         case .html:
             HTMLReaderView(
@@ -108,7 +109,8 @@ struct BilingualReaderApp: App {
                 settings: settings,
                 progressStore: progressStore,
                 annotationStore: annotationStore,
-                speechManager: speechManager
+                speechManager: speechManager,
+                libraryStore: libraryStore
             )
         case .asciidoc:
             AsciiDocReaderView(
@@ -118,7 +120,8 @@ struct BilingualReaderApp: App {
                 settings: settings,
                 progressStore: progressStore,
                 annotationStore: annotationStore,
-                speechManager: speechManager
+                speechManager: speechManager,
+                libraryStore: libraryStore
             )
         case .pdf:
             PDFReaderView(

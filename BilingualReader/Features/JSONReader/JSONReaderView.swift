@@ -13,6 +13,7 @@ struct JSONReaderView: View {
     @Bindable var settings: ReaderSettings
     @Bindable var annotationStore: AnnotationStore
     @Bindable var speechManager: SpeechPlaybackManager
+    var libraryStore: LibraryStore? = nil
 
     @State private var scrolledBlockId: String?
     @State private var currentPageIndex: Int = 0
@@ -22,6 +23,7 @@ struct JSONReaderView: View {
     @State private var showTOC = false
     @State private var showSearch = false
     @State private var showSettings = false
+    @State private var showSpeechSettings = false
     @State private var showAnnotations = false
     @State private var activeFootnote: BookFootnote?
     @State private var lookupTerm: DictionaryTerm?
@@ -36,7 +38,8 @@ struct JSONReaderView: View {
         settings: ReaderSettings,
         progressStore: ProgressStore,
         annotationStore: AnnotationStore,
-        speechManager: SpeechPlaybackManager
+        speechManager: SpeechPlaybackManager,
+        libraryStore: LibraryStore? = nil
     ) {
         self._viewModel = State(
             initialValue: JSONReaderViewModel(bookId: bookId, fileURL: fileURL, progressStore: progressStore)
@@ -44,6 +47,11 @@ struct JSONReaderView: View {
         self.settings = settings
         self.annotationStore = annotationStore
         self.speechManager = speechManager
+        self.libraryStore = libraryStore
+    }
+
+    private var bookAudioTracks: [BookAudioTrack] {
+        libraryStore?.audioTracks(for: viewModel.bookId) ?? []
     }
 
     private var palette: ThemePalette { settings.palette }
@@ -80,13 +88,30 @@ struct JSONReaderView: View {
                 }
                 .onChange(of: viewModel.currentChapterIndex) { _, _ in
                     if speechManager.isActive {
-                        startSpeech(fromBlockId: nil)
+                        startPreferredAudioOrSpeech(fromBlockId: nil)
                     }
                 }
                 .safeAreaInset(edge: .bottom) {
                     VStack(spacing: 0) {
                         if speechManager.isActive {
-                            SpeechPlayerBar(speechManager: speechManager, palette: palette)
+                            SpeechPlayerBar(
+                                speechManager: speechManager,
+                                palette: palette,
+                                bookAudioTracks: bookAudioTracks,
+                                downloadingTrackId: libraryStore?.downloadingAudioTrackId,
+                                isTrackCached: { track in
+                                    libraryStore?.localAudioURL(for: track) != nil
+                                },
+                                onPlayHostedTrack: { track in
+                                    playHostedAudioTrack(track)
+                                },
+                                onCacheHostedTrack: { track in
+                                    Task { _ = try? await libraryStore?.cacheAudioTrack(bookId: viewModel.bookId, trackId: track.id) }
+                                },
+                                onSwitchToSystemTTS: {
+                                    startSpeech(fromBlockId: viewModel.currentBlockId)
+                                }
+                            )
                         }
                         if chromeVisible {
                             bottomUnifiedBar(book: book, chapter: chapter)
@@ -151,6 +176,11 @@ struct JSONReaderView: View {
                     }
                     Divider()
                     Button {
+                        showSpeechSettings = true
+                    } label: {
+                        Label("语音质量与托管音频", systemImage: "waveform")
+                    }
+                    Button {
                         showSettings = true
                     } label: {
                         Label("排版与阅读设置", systemImage: "textformat.size")
@@ -210,6 +240,25 @@ struct JSONReaderView: View {
         }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(settings: settings)
+        }
+        .sheet(isPresented: $showSpeechSettings) {
+            SpeechSettingsSheet(
+                speechManager: speechManager,
+                bookAudioTracks: bookAudioTracks,
+                downloadingTrackId: libraryStore?.downloadingAudioTrackId,
+                isTrackCached: { track in
+                    libraryStore?.localAudioURL(for: track) != nil
+                },
+                onPlayHostedTrack: { track in
+                    playHostedAudioTrack(track)
+                },
+                onCacheHostedTrack: { track in
+                    Task { _ = try? await libraryStore?.cacheAudioTrack(bookId: viewModel.bookId, trackId: track.id) }
+                },
+                onSwitchToSystemTTS: {
+                    startSpeech(fromBlockId: viewModel.currentBlockId)
+                }
+            )
         }
         .sheet(item: $activeFootnote) { fn in
             FootnoteSheetView(footnote: fn, settings: settings) { word in
@@ -739,8 +788,53 @@ struct JSONReaderView: View {
         if speechManager.isActive {
             speechManager.togglePlayPause()
         } else {
-            startSpeech(fromBlockId: viewModel.currentBlockId, syncReadingMode: true)
+            startPreferredAudioOrSpeech(fromBlockId: viewModel.currentBlockId, syncReadingMode: true)
         }
+    }
+
+    private func startPreferredAudioOrSpeech(fromBlockId blockId: String?, syncReadingMode: Bool = false) {
+        let mode = syncReadingMode ? SpeechLanguageMode(from: settings.readingMode) : speechManager.languageMode
+        if speechManager.preferHostedAudio,
+           let chapter = viewModel.currentChapter,
+           let track = libraryStore?.matchingAudioTrack(
+               bookId: viewModel.bookId,
+               chapterId: chapter.id,
+               chapterIndex: viewModel.currentChapterIndex,
+               preferredMode: mode
+           ) {
+            playHostedAudioTrack(track)
+            return
+        }
+        startSpeech(fromBlockId: blockId, syncReadingMode: syncReadingMode)
+    }
+
+    private func playHostedAudioTrack(_ track: BookAudioTrack) {
+        guard let book = viewModel.book,
+              let resolved = libraryStore?.resolveAudioPlaybackSource(for: track) else {
+            startSpeech(fromBlockId: viewModel.currentBlockId)
+            return
+        }
+        let chapterTitle = viewModel.currentChapter.map {
+            settings.readingMode == .en ? $0.title.en : $0.title.zh
+        } ?? track.title
+
+        speechManager.onChapterFinished = { [weak viewModel] in
+            guard let viewModel, viewModel.hasNextChapter else {
+                speechManager.stop()
+                return
+            }
+            viewModel.goToNextChapter()
+        }
+
+        speechManager.startHostedAudio(
+            bookTitle: book.title.zh.isEmpty ? book.title.en : book.title.zh,
+            chapterTitle: chapterTitle,
+            author: book.author.zh.isEmpty ? book.author.en : book.author.zh,
+            track: track,
+            url: resolved.url,
+            headers: resolved.headers,
+            isLocal: resolved.isLocal
+        )
     }
 
     private func startSpeech(fromBlockId blockId: String?, syncReadingMode: Bool = false) {

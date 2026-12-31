@@ -129,6 +129,13 @@ struct LibraryView: View {
                                     Label("离线缓存阅读格式（JSON/HTML/EPUB/MD）", systemImage: "icloud.and.arrow.down")
                                 }
                             }
+                            if book.hasHostedAudio {
+                                Button {
+                                    Task { await libraryStore.cacheAllAudioTracks(for: book) }
+                                } label: {
+                                    Label("离线缓存托管音频（\(book.audioTracks.count) 轨）", systemImage: "headphones")
+                                }
+                            }
                             if book.hasAnyUpdate {
                                 Button {
                                     openBook(book, format: book.primaryFormat, forceUpdate: true)
@@ -488,6 +495,18 @@ private struct BookCardRow: View {
                                     .padding(.vertical, 1.5)
                                     .background(Color.accentColor.opacity(0.12), in: Capsule())
                                     .foregroundStyle(Color.accentColor)
+                            }
+
+                            if book.hasHostedAudio {
+                                HStack(spacing: 2) {
+                                    Image(systemName: "headphones")
+                                    Text("\(book.audioTracks.count)")
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Color.purple.opacity(0.14), in: Capsule())
+                                .foregroundStyle(.purple)
                             }
 
                             if book.hasAnyUpdate {

@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import BilingualReader
 
@@ -1135,5 +1136,84 @@ final class BilingualReaderTests: XCTestCase {
         XCTAssertEqual(KindleTapZone.classify(x: width * 0.50, width: width), .center)
         XCTAssertEqual(KindleTapZone.classify(x: width * 0.77, width: width), .nextPage)
         XCTAssertEqual(KindleTapZone.classify(x: width - 8, width: width), .nextPage)
+    }
+
+    func testVoiceQualityRankingPrefersPremiumOverEnhancedAndDefault() {
+        let candidates = [
+            VoiceRankingCandidate(identifier: "en-US-compact", language: "en-US", name: "Samantha", qualityRawValue: AVSpeechSynthesisVoiceQuality.default.rawValue),
+            VoiceRankingCandidate(identifier: "en-GB-enhanced", language: "en-GB", name: "Daniel", qualityRawValue: AVSpeechSynthesisVoiceQuality.enhanced.rawValue),
+            VoiceRankingCandidate(identifier: "en-AU-premium", language: "en-AU", name: "Matilda", qualityRawValue: AVSpeechSynthesisVoiceQuality.premium.rawValue)
+        ]
+
+        let best = SpeechPlaybackManager.pickBestVoiceIdentifier(from: candidates, preferredLocales: ["en-US", "en-GB", "en-AU"])
+        XCTAssertEqual(best, "en-AU-premium")
+
+        // When quality ties, preferred locale wins
+        let tied = [
+            VoiceRankingCandidate(identifier: "en-GB-enh", language: "en-GB", name: "Daniel", qualityRawValue: AVSpeechSynthesisVoiceQuality.enhanced.rawValue),
+            VoiceRankingCandidate(identifier: "en-US-enh", language: "en-US", name: "Ava", qualityRawValue: AVSpeechSynthesisVoiceQuality.enhanced.rawValue)
+        ]
+        XCTAssertEqual(
+            SpeechPlaybackManager.pickBestVoiceIdentifier(from: tied, preferredLocales: ["en-US", "en-GB"]),
+            "en-US-enh"
+        )
+    }
+
+    func testGitHubAudioDiscoveryAndChapterMatching() throws {
+        let treeEntries: [GitHubTreeResponse.Entry] = [
+            .init(path: "the-conquest-of-happiness/dist/book.json", type: "blob", sha: "sha-json"),
+            .init(path: "the-conquest-of-happiness/dist/audio/01-what-makes-people-unhappy.mp3", type: "blob", sha: "sha-a1"),
+            .init(path: "the-conquest-of-happiness/dist/audio/01-what-makes-people-unhappy.en.m4a", type: "blob", sha: "sha-a1-en"),
+            .init(path: "the-conquest-of-happiness/dist/audio/01-what-makes-people-unhappy.zh.m4a", type: "blob", sha: "sha-a1-zh"),
+            .init(path: "the-conquest-of-happiness/dist/audio/manifest.json", type: "blob", sha: "sha-manifest"),
+            .init(path: "meditations/audio/book.mp3", type: "blob", sha: "sha-full"),
+            .init(path: "meditations/dist/book.json", type: "blob", sha: "sha-med")
+        ]
+
+        let books = GitHubLibraryService.extractBooks(from: treeEntries)
+        let russell = try XCTUnwrap(books.first(where: { $0.slug == "the-conquest-of-happiness" }))
+        XCTAssertEqual(russell.audioTracks.count, 3)
+        XCTAssertEqual(russell.audioManifestPath, "the-conquest-of-happiness/dist/audio/manifest.json")
+
+        let enTrack = LibraryStore.selectBestAudioTrack(
+            from: russell.audioTracks,
+            chapterId: "01-what-makes-people-unhappy",
+            chapterIndex: 1,
+            preferredMode: .en
+        )
+        XCTAssertEqual(enTrack?.language, "en")
+        XCTAssertEqual(enTrack?.remoteSHA, "sha-a1-en")
+
+        let zhTrack = LibraryStore.selectBestAudioTrack(
+            from: russell.audioTracks,
+            chapterId: "01-what-makes-people-unhappy",
+            chapterIndex: 1,
+            preferredMode: .zh
+        )
+        XCTAssertEqual(zhTrack?.language, "zh")
+
+        let biTrack = LibraryStore.selectBestAudioTrack(
+            from: russell.audioTracks,
+            chapterId: "01-what-makes-people-unhappy",
+            chapterIndex: 1,
+            preferredMode: .bilingual
+        )
+        XCTAssertEqual(biTrack?.language, "bilingual")
+
+        // Whole-book audio fallback
+        let med = try XCTUnwrap(books.first(where: { $0.slug == "meditations" }))
+        let fullTrack = LibraryStore.selectBestAudioTrack(
+            from: med.audioTracks,
+            chapterId: "03-book-three",
+            chapterIndex: 3,
+            preferredMode: .bilingual
+        )
+        XCTAssertEqual(fullTrack?.remoteRepoPath, "meditations/audio/book.mp3")
+
+        // Raw URL & Auth headers
+        let cfg = GitHubRepoConfig(owner: "litchifox", repo: "bilingual-books", branch: "main", token: "ghp_secret")
+        let rawURL = GitHubLibraryService.rawFileURL(repoPath: "the-conquest-of-happiness/dist/audio/01-what-makes-people-unhappy.mp3", config: cfg)
+        XCTAssertEqual(rawURL?.absoluteString, "https://raw.githubusercontent.com/litchifox/bilingual-books/main/the-conquest-of-happiness/dist/audio/01-what-makes-people-unhappy.mp3")
+        XCTAssertEqual(GitHubLibraryService.authHeaders(config: cfg)["Authorization"], "Bearer ghp_secret")
     }
 }

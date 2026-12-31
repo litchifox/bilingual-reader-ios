@@ -39,6 +39,18 @@ enum SpeechLanguage: String, Sendable {
     }
 }
 
+enum AudioPlaybackSource: String, Sendable {
+    case systemTTS
+    case hostedAudio
+}
+
+struct VoiceRankingCandidate: Equatable, Sendable {
+    let identifier: String
+    let language: String
+    let name: String
+    let qualityRawValue: Int
+}
+
 enum SleepTimerOption: Int, CaseIterable, Identifiable, Sendable {
     case off = 0
     case minutes15 = 15
@@ -154,10 +166,14 @@ final class SpeechPlaybackManager: NSObject {
     private static let enVoiceKey = "com.litchifox.bilingualreader.speech.enVoice.v1"
     private static let zhVoiceKey = "com.litchifox.bilingualreader.speech.zhVoice.v1"
     private static let langModeKey = "com.litchifox.bilingualreader.speech.langMode.v1"
+    private static let preferHostedAudioKey = "com.litchifox.bilingualreader.speech.preferHostedAudio.v1"
+    private static let audioPositionsKey = "com.litchifox.bilingualreader.speech.audioPositions.v1"
 
     private let synthesizer = AVSpeechSynthesizer()
+    private let previewSynthesizer = AVSpeechSynthesizer()
     private let defaults: UserDefaults
 
+    private(set) var activeSource: AudioPlaybackSource = .systemTTS
     private(set) var isActive = false
     private(set) var isPlaying = false
     private(set) var isPaused = false
@@ -166,16 +182,37 @@ final class SpeechPlaybackManager: NSObject {
     private(set) var currentChapterTitle: String = ""
     private(set) var currentAuthor: String = ""
 
+    // System TTS state
     private(set) var currentBlockId: String?
     private(set) var currentBlockIndex: Int = 0
     private(set) var totalBlocks: Int = 0
     private(set) var currentLanguage: SpeechLanguage?
+    private(set) var voiceCatalogVersion: Int = 0
+
+    // Hosted audio (AVPlayer) state
+    private(set) var activeAudioTrack: BookAudioTrack?
+    private(set) var activeAudioIsLocal: Bool = false
+    private(set) var audioCurrentTime: Double = 0
+    private(set) var audioDuration: Double = 0
+    private(set) var isAudioBuffering: Bool = false
+    private(set) var audioErrorMessage: String?
+
+    var preferHostedAudio: Bool {
+        didSet {
+            defaults.set(preferHostedAudio, forKey: Self.preferHostedAudioKey)
+        }
+    }
 
     var speedMultiplier: Double {
         didSet {
             defaults.set(speedMultiplier, forKey: Self.speedKey)
             if isActive && isPlaying {
-                restartCurrentItem()
+                if activeSource == .hostedAudio {
+                    audioPlayer?.rate = Float(speedMultiplier)
+                    updateNowPlayingInfo()
+                } else {
+                    restartCurrentItem()
+                }
             }
         }
     }
@@ -183,7 +220,7 @@ final class SpeechPlaybackManager: NSObject {
     var languageMode: SpeechLanguageMode {
         didSet {
             defaults.set(languageMode.rawValue, forKey: Self.langModeKey)
-            if isActive {
+            if isActive && activeSource == .systemTTS {
                 rebuildQueueKeepingCurrentBlock()
             }
         }
@@ -192,7 +229,7 @@ final class SpeechPlaybackManager: NSObject {
     var selectedEnglishVoiceId: String {
         didSet {
             defaults.set(selectedEnglishVoiceId, forKey: Self.enVoiceKey)
-            if isActive && isPlaying && currentLanguage == .en {
+            if isActive && activeSource == .systemTTS && isPlaying && currentLanguage == .en {
                 restartCurrentItem()
             }
         }
@@ -201,7 +238,7 @@ final class SpeechPlaybackManager: NSObject {
     var selectedChineseVoiceId: String {
         didSet {
             defaults.set(selectedChineseVoiceId, forKey: Self.zhVoiceKey)
-            if isActive && isPlaying && currentLanguage == .zh {
+            if isActive && activeSource == .systemTTS && isPlaying && currentLanguage == .zh {
                 restartCurrentItem()
             }
         }
@@ -221,6 +258,12 @@ final class SpeechPlaybackManager: NSObject {
     private var isCancellingInternally = false
     private var sleepTimerTask: Task<Void, Never>?
 
+    private var audioPlayer: AVPlayer?
+    private var timeObserverToken: Any?
+    private var statusObservation: NSKeyValueObservation?
+    private var endObserver: NSObjectProtocol?
+    private var lastPersistedAudioTick: Double = -10
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
@@ -234,6 +277,12 @@ final class SpeechPlaybackManager: NSObject {
             self.languageMode = .bilingual
         }
 
+        if defaults.object(forKey: Self.preferHostedAudioKey) != nil {
+            self.preferHostedAudio = defaults.bool(forKey: Self.preferHostedAudioKey)
+        } else {
+            self.preferHostedAudio = true
+        }
+
         self.selectedEnglishVoiceId = defaults.string(forKey: Self.enVoiceKey) ?? ""
         self.selectedChineseVoiceId = defaults.string(forKey: Self.zhVoiceKey) ?? ""
 
@@ -242,10 +291,15 @@ final class SpeechPlaybackManager: NSObject {
         configureRemoteCommands()
     }
 
-    // MARK: - Available Voices
+    // MARK: - Available Voices & Quality Diagnostics
+
+    func refreshVoiceCatalog() {
+        voiceCatalogVersion += 1
+    }
 
     var englishVoices: [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices()
+        _ = voiceCatalogVersion
+        return AVSpeechSynthesisVoice.speechVoices()
             .filter { $0.language.lowercased().hasPrefix("en") }
             .sorted { lhs, rhs in
                 if lhs.quality != rhs.quality { return lhs.quality.rawValue > rhs.quality.rawValue }
@@ -255,7 +309,8 @@ final class SpeechPlaybackManager: NSObject {
     }
 
     var chineseVoices: [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices()
+        _ = voiceCatalogVersion
+        return AVSpeechSynthesisVoice.speechVoices()
             .filter { $0.language.lowercased().hasPrefix("zh") }
             .sorted { lhs, rhs in
                 if lhs.quality != rhs.quality { return lhs.quality.rawValue > rhs.quality.rawValue }
@@ -264,7 +319,79 @@ final class SpeechPlaybackManager: NSObject {
             }
     }
 
-    // MARK: - Playback Controls
+    var hasHighQualityEnglishVoice: Bool {
+        englishVoices.contains { $0.quality == .enhanced || $0.quality == .premium }
+    }
+
+    var hasHighQualityChineseVoice: Bool {
+        chineseVoices.contains { $0.quality == .enhanced || $0.quality == .premium }
+    }
+
+    var needsHighQualityVoiceDownload: Bool {
+        !hasHighQualityEnglishVoice || !hasHighQualityChineseVoice
+    }
+
+    var activeEnglishVoice: AVSpeechSynthesisVoice? {
+        resolveVoice(for: .en)
+    }
+
+    var activeChineseVoice: AVSpeechSynthesisVoice? {
+        resolveVoice(for: .zh)
+    }
+
+    static func qualityLabel(for quality: AVSpeechSynthesisVoiceQuality) -> String {
+        switch quality {
+        case .premium: return "极致"
+        case .enhanced: return "增强"
+        default: return "标准"
+        }
+    }
+
+    /// Selects the highest-quality voice first (premium > enhanced > default), then preferred locale order.
+    nonisolated static func pickBestVoiceIdentifier(
+        from candidates: [VoiceRankingCandidate],
+        preferredLocales: [String]
+    ) -> String? {
+        guard !candidates.isEmpty else { return nil }
+        let sorted = candidates.sorted { lhs, rhs in
+            if lhs.qualityRawValue != rhs.qualityRawValue {
+                return lhs.qualityRawValue > rhs.qualityRawValue
+            }
+            let lPref = preferredLocales.firstIndex(of: lhs.language) ?? preferredLocales.count
+            let rPref = preferredLocales.firstIndex(of: rhs.language) ?? preferredLocales.count
+            if lPref != rPref {
+                return lPref < rPref
+            }
+            return lhs.name < rhs.name
+        }
+        return sorted.first?.identifier
+    }
+
+    func previewVoice(language: SpeechLanguage) {
+        activateAudioSession()
+        if previewSynthesizer.isSpeaking {
+            previewSynthesizer.stopSpeaking(at: .immediate)
+        }
+        let sample: String
+        switch language {
+        case .en:
+            sample = "Animals are happy so long as they have health and enough to eat."
+        case .zh:
+            sample = "在现代世界里，人理应感到幸福，生活应当充满兴致与从容。"
+        }
+        let utterance = AVSpeechUtterance(string: sample)
+        utterance.voice = resolveVoice(for: language)
+        utterance.rate = SpeechTextCleaner.avSpeechRate(forSpeedMultiplier: speedMultiplier)
+        previewSynthesizer.speak(utterance)
+    }
+
+    func stopPreview() {
+        if previewSynthesizer.isSpeaking {
+            previewSynthesizer.stopSpeaking(at: .immediate)
+        }
+    }
+
+    // MARK: - System TTS Playback Controls
 
     func start(
         bookTitle: String,
@@ -274,6 +401,12 @@ final class SpeechPlaybackManager: NSObject {
         startingAtBlockId blockId: String? = nil,
         preferredMode: SpeechLanguageMode? = nil
     ) {
+        teardownAudioPlayer(savePosition: true)
+        stopPreview()
+        activeSource = .systemTTS
+        activeAudioTrack = nil
+        audioErrorMessage = nil
+
         if let preferredMode {
             languageMode = preferredMode
         }
@@ -303,8 +436,162 @@ final class SpeechPlaybackManager: NSObject {
         speakCurrentQueueItem()
     }
 
+    // MARK: - GitHub Hosted Audio Playback (AVPlayer)
+
+    func startHostedAudio(
+        bookTitle: String,
+        chapterTitle: String,
+        author: String,
+        track: BookAudioTrack,
+        url: URL,
+        headers: [String: String] = [:],
+        isLocal: Bool
+    ) {
+        stopTTSInternally()
+        stopPreview()
+        teardownAudioPlayer(savePosition: true)
+
+        activeSource = .hostedAudio
+        currentBookTitle = bookTitle
+        currentChapterTitle = chapterTitle.isEmpty ? track.title : chapterTitle
+        currentAuthor = author
+        activeAudioTrack = track
+        activeAudioIsLocal = isLocal
+        audioErrorMessage = nil
+        audioCurrentTime = 0
+        audioDuration = track.durationSeconds ?? 0
+        isAudioBuffering = !isLocal
+        currentBlockId = nil
+        currentLanguage = nil
+        lastPersistedAudioTick = -10
+
+        activateAudioSession()
+
+        let asset: AVURLAsset
+        if !isLocal && !headers.isEmpty {
+            asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        } else {
+            asset = AVURLAsset(url: url)
+        }
+        let item = AVPlayerItem(asset: asset)
+        item.audioTimePitchAlgorithm = .timeDomain
+
+        let player = AVPlayer(playerItem: item)
+        player.automaticallyWaitsToMinimizeStalling = true
+        audioPlayer = player
+
+        // Observe readiness / errors
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeSource == .hostedAudio else { return }
+                switch observedItem.status {
+                case .readyToPlay:
+                    self.isAudioBuffering = false
+                    let dur = observedItem.duration.seconds
+                    if dur.isFinite && dur > 0 {
+                        self.audioDuration = dur
+                    }
+                    let savedPos = self.savedAudioPosition(for: track.id)
+                    if savedPos > 2 && (self.audioDuration <= 0 || savedPos < self.audioDuration - 4) {
+                        let target = CMTime(seconds: savedPos, preferredTimescale: 600)
+                        player.seek(to: target)
+                        self.audioCurrentTime = savedPos
+                    }
+                    self.updateNowPlayingInfo()
+                case .failed:
+                    self.isAudioBuffering = false
+                    self.isPlaying = false
+                    self.isPaused = true
+                    self.audioErrorMessage = observedItem.error?.localizedDescription ?? "音频加载失败，请检查网络或仓库 Token 权限"
+                case .unknown:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
+
+        // Observe periodic progress
+        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+        timeObserverToken = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] cmTime in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeSource == .hostedAudio else { return }
+                let secs = cmTime.seconds
+                if secs.isFinite && secs >= 0 {
+                    self.audioCurrentTime = secs
+                    if abs(secs - self.lastPersistedAudioTick) >= 5 {
+                        self.lastPersistedAudioTick = secs
+                        self.saveAudioPosition(secs, for: track.id)
+                    }
+                }
+                if let dur = player.currentItem?.duration.seconds, dur.isFinite && dur > 0 {
+                    self.audioDuration = dur
+                }
+                self.isAudioBuffering = (player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+                self.updateNowPlayingInfo()
+            }
+        }
+
+        // Observe chapter / track completion
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeSource == .hostedAudio else { return }
+                self.clearSavedAudioPosition(for: track.id)
+                self.handleQueueCompleted()
+            }
+        }
+
+        isActive = true
+        isPlaying = true
+        isPaused = false
+        player.playImmediately(atRate: Float(speedMultiplier))
+        updateNowPlayingInfo()
+    }
+
+    func seekHostedAudio(to seconds: Double) {
+        guard activeSource == .hostedAudio, let player = audioPlayer else { return }
+        let upper = audioDuration > 0 ? audioDuration : max(seconds, 0)
+        let clamped = max(0, min(seconds, upper))
+        let target = CMTime(seconds: clamped, preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        audioCurrentTime = clamped
+        if let trackId = activeAudioTrack?.id {
+            saveAudioPosition(clamped, for: trackId)
+        }
+        updateNowPlayingInfo()
+    }
+
+    func skipHostedAudio(by deltaSeconds: Double) {
+        seekHostedAudio(to: audioCurrentTime + deltaSeconds)
+    }
+
+    // MARK: - Unified Playback Controls
+
     func togglePlayPause() {
         guard isActive else { return }
+        if activeSource == .hostedAudio {
+            guard let player = audioPlayer else { return }
+            if isPlaying {
+                player.pause()
+                isPlaying = false
+                isPaused = true
+                if let trackId = activeAudioTrack?.id {
+                    saveAudioPosition(audioCurrentTime, for: trackId)
+                }
+            } else {
+                audioErrorMessage = nil
+                player.playImmediately(atRate: Float(speedMultiplier))
+                isPlaying = true
+                isPaused = false
+            }
+            updateNowPlayingInfo()
+            return
+        }
+
         if isPlaying {
             synthesizer.pauseSpeaking(at: .word)
             isPlaying = false
@@ -325,7 +612,12 @@ final class SpeechPlaybackManager: NSObject {
     }
 
     func skipToNextBlock() {
-        guard isActive, !allBlocks.isEmpty else { return }
+        guard isActive else { return }
+        if activeSource == .hostedAudio {
+            skipHostedAudio(by: 15)
+            return
+        }
+        guard !allBlocks.isEmpty else { return }
         let nextBlockIdx = currentBlockIndex + 1
         if nextBlockIdx < allBlocks.count {
             jumpToBlock(index: nextBlockIdx)
@@ -335,13 +627,18 @@ final class SpeechPlaybackManager: NSObject {
     }
 
     func skipToPreviousBlock() {
-        guard isActive, !allBlocks.isEmpty else { return }
+        guard isActive else { return }
+        if activeSource == .hostedAudio {
+            skipHostedAudio(by: -15)
+            return
+        }
+        guard !allBlocks.isEmpty else { return }
         let prevBlockIdx = max(0, currentBlockIndex - 1)
         jumpToBlock(index: prevBlockIdx)
     }
 
     func jumpToBlock(index: Int) {
-        guard index >= 0 && index < allBlocks.count else { return }
+        guard activeSource == .systemTTS, index >= 0 && index < allBlocks.count else { return }
         queue = SpeechTextCleaner.buildQueue(blocks: allBlocks, mode: languageMode, startingAtBlockIndex: index)
         guard !queue.isEmpty else { return }
         queueIndex = 0
@@ -350,15 +647,21 @@ final class SpeechPlaybackManager: NSObject {
     }
 
     func stop() {
-        isCancellingInternally = true
-        synthesizer.stopSpeaking(at: .immediate)
-        isCancellingInternally = false
+        stopTTSInternally()
+        stopPreview()
+        teardownAudioPlayer(savePosition: true)
 
         isActive = false
         isPlaying = false
         isPaused = false
         currentBlockId = nil
         currentLanguage = nil
+        activeAudioTrack = nil
+        activeAudioIsLocal = false
+        audioCurrentTime = 0
+        audioDuration = 0
+        isAudioBuffering = false
+        audioErrorMessage = nil
         queue = []
         queueIndex = 0
         sleepTimerTask?.cancel()
@@ -368,7 +671,33 @@ final class SpeechPlaybackManager: NSObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
-    // MARK: - Internal Playback Engine
+    // MARK: - Internal Engines
+
+    private func stopTTSInternally() {
+        isCancellingInternally = true
+        if synthesizer.isSpeaking || synthesizer.isPaused {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
+        isCancellingInternally = false
+    }
+
+    private func teardownAudioPlayer(savePosition: Bool) {
+        if savePosition, let trackId = activeAudioTrack?.id, audioCurrentTime > 2 {
+            saveAudioPosition(audioCurrentTime, for: trackId)
+        }
+        if let token = timeObserverToken, let player = audioPlayer {
+            player.removeTimeObserver(token)
+        }
+        timeObserverToken = nil
+        statusObservation?.invalidate()
+        statusObservation = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
+        endObserver = nil
+        audioPlayer?.pause()
+        audioPlayer = nil
+    }
 
     private func rebuildQueueKeepingCurrentBlock() {
         let anchorIdx = currentBlockIndex
@@ -382,9 +711,7 @@ final class SpeechPlaybackManager: NSObject {
         if wasPlaying {
             speakCurrentQueueItem()
         } else {
-            isCancellingInternally = true
-            synthesizer.stopSpeaking(at: .immediate)
-            isCancellingInternally = false
+            stopTTSInternally()
             let item = queue[0]
             currentBlockId = item.blockId
             currentBlockIndex = item.blockIndex
@@ -393,7 +720,7 @@ final class SpeechPlaybackManager: NSObject {
     }
 
     private func restartCurrentItem() {
-        guard isActive, queueIndex >= 0 && queueIndex < queue.count else { return }
+        guard isActive, activeSource == .systemTTS, queueIndex >= 0 && queueIndex < queue.count else { return }
         speakCurrentQueueItem()
     }
 
@@ -403,11 +730,7 @@ final class SpeechPlaybackManager: NSObject {
             return
         }
 
-        isCancellingInternally = true
-        if synthesizer.isSpeaking || synthesizer.isPaused {
-            synthesizer.stopSpeaking(at: .immediate)
-        }
-        isCancellingInternally = false
+        stopTTSInternally()
 
         let item = queue[queueIndex]
         currentBlockId = item.blockId
@@ -438,19 +761,19 @@ final class SpeechPlaybackManager: NSObject {
         }
     }
 
-    private func resolveVoice(for language: SpeechLanguage) -> AVSpeechSynthesisVoice? {
+    func resolveVoice(for language: SpeechLanguage) -> AVSpeechSynthesisVoice? {
         switch language {
         case .en:
             if !selectedEnglishVoiceId.isEmpty,
                let chosen = AVSpeechSynthesisVoice(identifier: selectedEnglishVoiceId) {
                 return chosen
             }
-            // Prefer enhanced/premium en-GB or en-US
-            let preferredLocales = ["en-GB", "en-US"]
-            for locale in preferredLocales {
-                if let best = englishVoices.first(where: { $0.language == locale }) {
-                    return best
-                }
+            let candidates = englishVoices.map {
+                VoiceRankingCandidate(identifier: $0.identifier, language: $0.language, name: $0.name, qualityRawValue: $0.quality.rawValue)
+            }
+            if let bestId = Self.pickBestVoiceIdentifier(from: candidates, preferredLocales: ["en-US", "en-GB", "en-AU"]),
+               let voice = AVSpeechSynthesisVoice(identifier: bestId) {
+                return voice
             }
             return englishVoices.first ?? AVSpeechSynthesisVoice(language: "en-US")
 
@@ -459,11 +782,34 @@ final class SpeechPlaybackManager: NSObject {
                let chosen = AVSpeechSynthesisVoice(identifier: selectedChineseVoiceId) {
                 return chosen
             }
-            if let best = chineseVoices.first(where: { $0.language == "zh-CN" }) {
-                return best
+            let candidates = chineseVoices.map {
+                VoiceRankingCandidate(identifier: $0.identifier, language: $0.language, name: $0.name, qualityRawValue: $0.quality.rawValue)
+            }
+            if let bestId = Self.pickBestVoiceIdentifier(from: candidates, preferredLocales: ["zh-CN", "zh-TW", "zh-HK"]),
+               let voice = AVSpeechSynthesisVoice(identifier: bestId) {
+                return voice
             }
             return chineseVoices.first ?? AVSpeechSynthesisVoice(language: "zh-CN")
         }
+    }
+
+    // MARK: - Hosted Audio Position Persistence
+
+    private func savedAudioPosition(for trackId: String) -> Double {
+        let dict = defaults.dictionary(forKey: Self.audioPositionsKey) as? [String: Double] ?? [:]
+        return dict[trackId] ?? 0
+    }
+
+    private func saveAudioPosition(_ seconds: Double, for trackId: String) {
+        var dict = defaults.dictionary(forKey: Self.audioPositionsKey) as? [String: Double] ?? [:]
+        dict[trackId] = seconds
+        defaults.set(dict, forKey: Self.audioPositionsKey)
+    }
+
+    private func clearSavedAudioPosition(for trackId: String) {
+        var dict = defaults.dictionary(forKey: Self.audioPositionsKey) as? [String: Double] ?? [:]
+        dict.removeValue(forKey: trackId)
+        defaults.set(dict, forKey: Self.audioPositionsKey)
     }
 
     // MARK: - Audio Session & Lock Screen Controls
@@ -485,6 +831,11 @@ final class SpeechPlaybackManager: NSObject {
         center.togglePlayPauseCommand.isEnabled = true
         center.nextTrackCommand.isEnabled = true
         center.previousTrackCommand.isEnabled = true
+        center.skipForwardCommand.isEnabled = true
+        center.skipForwardCommand.preferredIntervals = [15]
+        center.skipBackwardCommand.isEnabled = true
+        center.skipBackwardCommand.preferredIntervals = [15]
+        center.changePlaybackPositionCommand.isEnabled = true
 
         center.playCommand.addTarget { [weak self] _ in
             Task { @MainActor in
@@ -524,6 +875,30 @@ final class SpeechPlaybackManager: NSObject {
             }
             return .success
         }
+
+        center.skipForwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                self?.skipToNextBlock()
+            }
+            return .success
+        }
+
+        center.skipBackwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                self?.skipToPreviousBlock()
+            }
+            return .success
+        }
+
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                return .commandFailed
+            }
+            Task { @MainActor in
+                self?.seekHostedAudio(to: posEvent.positionTime)
+            }
+            return .success
+        }
     }
 
     private func updateNowPlayingInfo() {
@@ -533,7 +908,12 @@ final class SpeechPlaybackManager: NSObject {
             MPMediaItemPropertyArtist: currentAuthor,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? speedMultiplier : 0.0
         ]
-        if totalBlocks > 0 {
+        if activeSource == .hostedAudio {
+            if audioDuration > 0 {
+                info[MPMediaItemPropertyPlaybackDuration] = audioDuration
+            }
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = audioCurrentTime
+        } else if totalBlocks > 0 {
             info[MPNowPlayingInfoPropertyChapterNumber] = currentBlockIndex + 1
             info[MPNowPlayingInfoPropertyChapterCount] = totalBlocks
         }
@@ -565,7 +945,7 @@ final class SpeechPlaybackManager: NSObject {
 extension SpeechPlaybackManager: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
-            guard let self, self.isActive, !self.isCancellingInternally else { return }
+            guard let self, self.isActive, self.activeSource == .systemTTS, !self.isCancellingInternally else { return }
             self.queueIndex += 1
             self.speakCurrentQueueItem()
         }
@@ -574,7 +954,7 @@ extension SpeechPlaybackManager: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if !self.isCancellingInternally {
+            if !self.isCancellingInternally && self.activeSource == .systemTTS {
                 self.isPlaying = false
             }
         }

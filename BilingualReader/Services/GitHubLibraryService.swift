@@ -14,6 +14,9 @@ struct GitHubRepoConfig: Codable, Equatable, Sendable {
 struct RemoteBookDescriptor: Equatable, Sendable {
     let slug: String
     let files: [BookFormat: RemoteFileEntry]
+    var audioTracks: [BookAudioTrack] = []
+    var audioManifestPath: String? = nil
+    var audioManifestSHA: String? = nil
 }
 
 struct RemoteFileEntry: Equatable, Sendable {
@@ -111,41 +114,58 @@ final class GitHubLibraryService: Sendable {
         return GitHubCatalogResult(books: books, etag: newETag, notModified: false)
     }
 
-    func downloadFile(repoPath: String, config: GitHubRepoConfig) async throws -> Data {
+    static func rawFileURL(repoPath: String, config: GitHubRepoConfig) -> URL? {
         let owner = config.owner.trimmingCharacters(in: .whitespacesAndNewlines)
         let repo = config.repo.trimmingCharacters(in: .whitespacesAndNewlines)
         let branch = config.branch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !owner.isEmpty, !repo.isEmpty, !branch.isEmpty else { return nil }
         let encodedPath = repoPath
             .split(separator: "/")
             .map { String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
             .joined(separator: "/")
+        return URL(string: "https://raw.githubusercontent.com/\(owner)/\(repo)/\(branch)/\(encodedPath)")
+    }
 
-        let urlString = "https://raw.githubusercontent.com/\(owner)/\(repo)/\(branch)/\(encodedPath)"
-        guard let url = URL(string: urlString) else {
-            throw GitHubSyncError.invalidURL
-        }
-
-        var request = URLRequest(url: url)
-        request.setValue("BilingualReader-iOS/1.0", forHTTPHeaderField: "User-Agent")
+    static func authHeaders(config: GitHubRepoConfig) -> [String: String] {
+        var headers: [String: String] = ["User-Agent": "BilingualReader-iOS/1.0"]
         let token = config.token.trimmingCharacters(in: .whitespacesAndNewlines)
         if !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            headers["Authorization"] = "Bearer \(token)"
         }
+        return headers
+    }
 
+    func downloadFile(repoPath: String, config: GitHubRepoConfig) async throws -> Data {
+        guard let url = Self.rawFileURL(repoPath: repoPath, config: config) else {
+            throw GitHubSyncError.invalidURL
+        }
+        return try await downloadURL(url, headers: Self.authHeaders(config: config), displayName: repoPath)
+    }
+
+    func downloadURL(_ url: URL, headers: [String: String] = [:], displayName: String? = nil) async throws -> Data {
+        var request = URLRequest(url: url)
+        for (k, v) in headers {
+            request.setValue(v, forHTTPHeaderField: k)
+        }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw GitHubSyncError.invalidResponse
         }
         guard (200...299).contains(http.statusCode) else {
-            throw GitHubSyncError.httpError(http.statusCode, "下载 \(repoPath) 失败")
+            throw GitHubSyncError.httpError(http.statusCode, "下载 \(displayName ?? url.lastPathComponent) 失败")
         }
         return data
     }
 
+    static let supportedAudioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "caf", "mp4"]
+
     /// Parses a recursive GitHub tree into per-book descriptors matching `<slug>/dist/book.json`,
-    /// `<slug>/dist/*.html`, `<slug>/dist/*.epub`, and `<slug>/*-Bilingual.md`.
+    /// `<slug>/dist/*.html`, `<slug>/dist/*.epub`, `<slug>/*-Bilingual.md`, `<slug>/*-Bilingual.adoc`,
+    /// `<slug>/source/*.pdf`, and hosted audio under `<slug>/audio/` or `<slug>/dist/audio/`.
     static func extractBooks(from entries: [GitHubTreeResponse.Entry]) -> [RemoteBookDescriptor] {
         var buckets: [String: [BookFormat: RemoteFileEntry]] = [:]
+        var audioBuckets: [String: [BookAudioTrack]] = [:]
+        var manifestBuckets: [String: (path: String, sha: String)] = [:]
 
         for entry in entries where entry.type == "blob" {
             let parts = entry.path.split(separator: "/").map(String.init)
@@ -156,6 +176,25 @@ final class GitHubLibraryService: Sendable {
 
             let fileName = parts.last ?? ""
             let lowerName = fileName.lowercased()
+
+            // Hosted audio files under <slug>/audio/... or <slug>/dist/audio/...
+            let isAudioDir = (parts.count == 3 && parts[1] == "audio")
+                || (parts.count == 4 && parts[1] == "dist" && parts[2] == "audio")
+            if isAudioDir {
+                if lowerName == "manifest.json" || lowerName == "audio.json" {
+                    // Prefer dist/audio/manifest.json over audio/manifest.json if both exist
+                    if manifestBuckets[slug] == nil || parts[1] == "dist" {
+                        manifestBuckets[slug] = (entry.path, entry.sha)
+                    }
+                    continue
+                }
+                let ext = URL(fileURLWithPath: fileName).pathExtension.lowercased()
+                if supportedAudioExtensions.contains(ext) {
+                    let track = parseAudioTrack(repoPath: entry.path, fileName: fileName, sha: entry.sha)
+                    audioBuckets[slug, default: []].append(track)
+                    continue
+                }
+            }
 
             // 1. <slug>/dist/book.json (or <slug>/book.json)
             if (parts.count == 3 && parts[1] == "dist" && lowerName == "book.json")
@@ -209,7 +248,77 @@ final class GitHubLibraryService: Sendable {
 
         return buckets
             .filter { !$0.value.isEmpty }
-            .map { RemoteBookDescriptor(slug: $0.key, files: $0.value) }
+            .map { slug, files in
+                let sortedTracks = (audioBuckets[slug] ?? []).sorted { lhs, rhs in
+                    if let li = lhs.chapterIndex, let ri = rhs.chapterIndex, li != ri {
+                        return li < ri
+                    }
+                    return lhs.id < rhs.id
+                }
+                let manifest = manifestBuckets[slug]
+                return RemoteBookDescriptor(
+                    slug: slug,
+                    files: files,
+                    audioTracks: sortedTracks,
+                    audioManifestPath: manifest?.path,
+                    audioManifestSHA: manifest?.sha
+                )
+            }
             .sorted { $0.slug < $1.slug }
+    }
+
+    /// Infers chapterId, chapterIndex, language ("en"/"zh"/"bilingual"), and display title from an audio filename.
+    /// Examples:
+    ///   "01-what-makes-people-unhappy.mp3"       -> chapterId="01-what-makes-people-unhappy", chapterIndex=1, lang="bilingual"
+    ///   "01-what-makes-people-unhappy.en.m4a"    -> chapterId="01-what-makes-people-unhappy", chapterIndex=1, lang="en"
+    ///   "ch02_zh.mp3"                            -> chapterId="ch02", chapterIndex=2, lang="zh"
+    static func parseAudioTrack(repoPath: String, fileName: String, sha: String?) -> BookAudioTrack {
+        var stem = URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
+        var language = "bilingual"
+
+        let lowerStem = stem.lowercased()
+        let langSuffixes: [(String, String)] = [
+            (".en", "en"), ("-en", "en"), ("_en", "en"),
+            (".zh", "zh"), ("-zh", "zh"), ("_zh", "zh"),
+            (".zh-cn", "zh"), ("-zh-cn", "zh"), ("_zh-cn", "zh"),
+            (".bilingual", "bilingual"), ("-bilingual", "bilingual"), ("_bilingual", "bilingual")
+        ]
+        for (suffix, lang) in langSuffixes {
+            if lowerStem.hasSuffix(suffix) {
+                language = lang
+                stem = String(stem.dropLast(suffix.count))
+                break
+            }
+        }
+
+        var chapterIndex: Int?
+        if let regex = try? NSRegularExpression(pattern: #"^(?:ch(?:apter)?[-_]?)?(\d{1,3})(?:[-_.]|$)"#, options: .caseInsensitive) {
+            let range = NSRange(stem.startIndex..<stem.endIndex, in: stem)
+            if let match = regex.firstMatch(in: stem, options: [], range: range),
+               let numRange = Range(match.range(at: 1), in: stem) {
+                chapterIndex = Int(stem[numRange])
+            }
+        }
+
+        let isWholeBook = ["book", "full", "complete", "audiobook"].contains(stem.lowercased())
+        let chapterId: String? = isWholeBook ? nil : stem
+        let displayTitle = stem
+            .replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return BookAudioTrack(
+            id: repoPath,
+            chapterId: chapterId,
+            chapterIndex: chapterIndex,
+            language: language,
+            title: displayTitle.isEmpty ? fileName : displayTitle,
+            remoteRepoPath: repoPath,
+            remoteURL: nil,
+            remoteSHA: sha,
+            localRelativePath: nil,
+            cachedSHA: nil,
+            durationSeconds: nil
+        )
     }
 }

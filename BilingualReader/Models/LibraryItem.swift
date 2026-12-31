@@ -103,6 +103,59 @@ struct BookAssetRef: Codable, Hashable, Sendable {
     }
 }
 
+struct BookAudioTrack: Codable, Identifiable, Hashable, Sendable {
+    /// Stable identifier (typically the repo-relative path or manifest id)
+    let id: String
+    /// Matched chapter id (e.g., "01-what-makes-people-unhappy") if inferred or specified by manifest
+    var chapterId: String?
+    /// Matched 0-based chapter index (inferred from filename prefix like "01-..." or manifest)
+    var chapterIndex: Int?
+    /// "bilingual", "en", or "zh"
+    var language: String
+    /// Human-friendly display title
+    var title: String
+    /// GitHub repo-relative path (e.g., "the-conquest-of-happiness/dist/audio/01-ch1.mp3")
+    var remoteRepoPath: String?
+    /// Optional direct remote URL (e.g., GitHub Releases asset URL from manifest.json)
+    var remoteURL: String?
+    /// Git blob SHA for cache invalidation
+    var remoteSHA: String?
+    /// Relative path inside Documents/Library when cached offline
+    var localRelativePath: String?
+    /// SHA of cached local audio file
+    var cachedSHA: String?
+    /// Optional duration hint in seconds from manifest.json
+    var durationSeconds: Double?
+
+    var isDownloaded: Bool {
+        localRelativePath != nil
+    }
+
+    var languageBadge: String {
+        switch language.lowercased() {
+        case "en": return "EN"
+        case "zh": return "中"
+        default: return "双语"
+        }
+    }
+}
+
+struct AudioManifest: Codable, Sendable {
+    struct Entry: Codable, Sendable {
+        let id: String?
+        let chapterId: String?
+        let chapterIndex: Int?
+        let language: String?
+        let title: String?
+        let file: String?
+        let url: String?
+        let durationSeconds: Double?
+    }
+
+    let version: String?
+    let tracks: [Entry]
+}
+
 struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
     let id: String
     var slug: String
@@ -121,11 +174,15 @@ struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
     var category: String
     var coverRelativePath: String?
     var contentFingerprint: String?
+    var audioTracks: [BookAudioTrack]
+    var audioManifestPath: String?
+    var audioManifestSHA: String?
 
     enum CodingKeys: String, CodingKey {
         case id, slug, titleEn, titleZh, authorEn, authorZh, edition, source
         case assets, chapterCount, enWords, zhChars, updatedAt
         case isFavorite, category, coverRelativePath, contentFingerprint
+        case audioTracks, audioManifestPath, audioManifestSHA
     }
 
     init(
@@ -145,7 +202,10 @@ struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
         isFavorite: Bool = false,
         category: String = "",
         coverRelativePath: String? = nil,
-        contentFingerprint: String? = nil
+        contentFingerprint: String? = nil,
+        audioTracks: [BookAudioTrack] = [],
+        audioManifestPath: String? = nil,
+        audioManifestSHA: String? = nil
     ) {
         self.id = id
         self.slug = slug
@@ -164,6 +224,9 @@ struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
         self.category = category
         self.coverRelativePath = coverRelativePath
         self.contentFingerprint = contentFingerprint
+        self.audioTracks = audioTracks
+        self.audioManifestPath = audioManifestPath
+        self.audioManifestSHA = audioManifestSHA
     }
 
     init(from decoder: Decoder) throws {
@@ -185,6 +248,9 @@ struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
         category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
         coverRelativePath = try c.decodeIfPresent(String.self, forKey: .coverRelativePath)
         contentFingerprint = try c.decodeIfPresent(String.self, forKey: .contentFingerprint)
+        audioTracks = try c.decodeIfPresent([BookAudioTrack].self, forKey: .audioTracks) ?? []
+        audioManifestPath = try c.decodeIfPresent(String.self, forKey: .audioManifestPath)
+        audioManifestSHA = try c.decodeIfPresent(String.self, forKey: .audioManifestSHA)
     }
 
     var displayTitle: String {
@@ -224,6 +290,10 @@ struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
     var isPrimaryCached: Bool {
         if source == .bundled { return true }
         return assets[primaryFormat]?.isDownloaded ?? false
+    }
+
+    var hasHostedAudio: Bool {
+        !audioTracks.isEmpty
     }
 }
 

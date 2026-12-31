@@ -14,6 +14,7 @@ struct AsciiDocReaderView: View {
     let progressStore: ProgressStore
     @Bindable var annotationStore: AnnotationStore
     @Bindable var speechManager: SpeechPlaybackManager
+    var libraryStore: LibraryStore? = nil
 
     @State private var rawText: String = ""
     @State private var document: ParsedAsciiDocDocument?
@@ -296,7 +297,32 @@ struct AsciiDocReaderView: View {
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
                 if speechManager.isActive {
-                    SpeechPlayerBar(speechManager: speechManager, palette: palette)
+                    SpeechPlayerBar(
+                        speechManager: speechManager,
+                        palette: palette,
+                        bookAudioTracks: libraryStore?.audioTracks(for: bookId) ?? [],
+                        downloadingTrackId: libraryStore?.downloadingAudioTrackId,
+                        isTrackCached: { track in libraryStore?.localAudioURL(for: track) != nil },
+                        onPlayHostedTrack: { track in
+                            guard let resolved = libraryStore?.resolveAudioPlaybackSource(for: track) else { return }
+                            speechManager.onChapterFinished = nil
+                            speechManager.startHostedAudio(
+                                bookTitle: title,
+                                chapterTitle: track.title,
+                                author: document?.author ?? "",
+                                track: track,
+                                url: resolved.url,
+                                headers: resolved.headers,
+                                isLocal: resolved.isLocal
+                            )
+                        },
+                        onCacheHostedTrack: { track in
+                            Task { _ = try? await libraryStore?.cacheAudioTrack(bookId: bookId, trackId: track.id) }
+                        },
+                        onSwitchToSystemTTS: {
+                            startAsciiDocSpeech()
+                        }
+                    )
                 }
                 if chromeVisible {
                     HStack(spacing: 12) {
@@ -728,6 +754,10 @@ struct AsciiDocReaderView: View {
             speechManager.togglePlayPause()
             return
         }
+        startAsciiDocSpeech()
+    }
+
+    private func startAsciiDocSpeech() {
         guard let doc = document else { return }
         let speakables: [SpeakableBlock] = doc.nodes.compactMap { node in
             switch node.kind {

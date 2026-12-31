@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import PDFKit
@@ -104,10 +105,46 @@ final class LibraryStore {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    func applyMetadataBackup(_ entries: [BookMetadataBackup]) {
+    /// Builds a mapping from backup `oldBookId -> currentBookId` by matching ID, slug,
+    /// SHA-256 content fingerprint (for re-imported local files), or normalized title.
+    func resolveBookIdMapping(for entries: [BookMetadataBackup]) -> [String: String] {
+        var mapping: [String: String] = [:]
+        for entry in entries {
+            if let exact = books.first(where: { $0.id == entry.bookId }) {
+                mapping[entry.bookId] = exact.id
+                continue
+            }
+            if !entry.slug.isEmpty,
+               !entry.slug.hasPrefix("local-"),
+               let bySlug = books.first(where: { $0.slug == entry.slug }) {
+                mapping[entry.bookId] = bySlug.id
+                continue
+            }
+            if let fp = entry.contentFingerprint, !fp.isEmpty,
+               let byFingerprint = books.first(where: { $0.contentFingerprint == fp }) {
+                mapping[entry.bookId] = byFingerprint.id
+                continue
+            }
+            if let titleZh = entry.titleZh, !titleZh.isEmpty,
+               let byZh = books.first(where: { !$0.titleZh.isEmpty && $0.titleZh.caseInsensitiveCompare(titleZh) == .orderedSame }) {
+                mapping[entry.bookId] = byZh.id
+                continue
+            }
+            if let titleEn = entry.titleEn, !titleEn.isEmpty,
+               let byEn = books.first(where: { !$0.titleEn.isEmpty && $0.titleEn.caseInsensitiveCompare(titleEn) == .orderedSame }) {
+                mapping[entry.bookId] = byEn.id
+                continue
+            }
+            mapping[entry.bookId] = entry.bookId
+        }
+        return mapping
+    }
+
+    func applyMetadataBackup(_ entries: [BookMetadataBackup], idMapping: [String: String]) {
         var changed = false
         for entry in entries {
-            if let idx = books.firstIndex(where: { $0.id == entry.bookId || $0.slug == entry.slug }) {
+            let resolvedId = idMapping[entry.bookId] ?? entry.bookId
+            if let idx = books.firstIndex(where: { $0.id == resolvedId }) {
                 if entry.isFavorite && !books[idx].isFavorite {
                     books[idx].isFavorite = true
                     changed = true
@@ -121,6 +158,12 @@ final class LibraryStore {
         if changed {
             persistCatalog()
         }
+    }
+
+    static func computeFileFingerprint(url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil }
+        let digest = SHA256.hash(data: data)
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - Resolving Local Files
@@ -426,10 +469,28 @@ final class LibraryStore {
         }
         try FileManager.default.copyItem(at: sourceURL, to: destination)
 
+        let fingerprint = Self.computeFileFingerprint(url: destination)
+
+        // Reuse existing local book entry if the exact same file fingerprint was already imported
+        if let fingerprint,
+           let existingIdx = books.firstIndex(where: { $0.contentFingerprint == fingerprint }) {
+            books[existingIdx].assets[format] = BookAssetRef(
+                format: format,
+                localRelativePath: relativePath,
+                remoteRepoPath: books[existingIdx].assets[format]?.remoteRepoPath,
+                remoteSHA: books[existingIdx].assets[format]?.remoteSHA,
+                cachedSHA: "local"
+            )
+            books[existingIdx].updatedAt = Date()
+            persistCatalog()
+            return books[existingIdx]
+        }
+
+        let stableSlug = fingerprint.map { "local-\($0.prefix(12))" } ?? "local-\(importId)"
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
         var newBook = LibraryBook(
-            id: "local-\(importId)",
-            slug: "local-\(importId)",
+            id: stableSlug,
+            slug: stableSlug,
             titleEn: baseName,
             titleZh: "",
             authorEn: "",
@@ -448,7 +509,8 @@ final class LibraryStore {
             chapterCount: nil,
             enWords: nil,
             zhChars: nil,
-            updatedAt: Date()
+            updatedAt: Date(),
+            contentFingerprint: fingerprint
         )
 
         applyMetadata(from: destination, format: format, to: &newBook)
@@ -676,6 +738,18 @@ final class LibraryStore {
             return
         }
         books = decoded
+        // Lazily backfill contentFingerprint for previously imported local books
+        var updated = false
+        for idx in books.indices where books[idx].contentFingerprint == nil {
+            if let url = localFileURL(for: books[idx], format: books[idx].primaryFormat),
+               let fp = Self.computeFileFingerprint(url: url) {
+                books[idx].contentFingerprint = fp
+                updated = true
+            }
+        }
+        if updated {
+            persistCatalog()
+        }
     }
 
     private func persistCatalog() {

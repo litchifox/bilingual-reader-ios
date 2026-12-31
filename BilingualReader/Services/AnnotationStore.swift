@@ -2,8 +2,17 @@ import Foundation
 import Observation
 
 struct AnnotationArchive: Codable, Equatable, Sendable {
+    static let currentSchemaVersion = 2
+
+    var schemaVersion: Int?
     var bookmarks: [BookBookmark]
     var highlights: [TextHighlight]
+
+    init(schemaVersion: Int? = AnnotationArchive.currentSchemaVersion, bookmarks: [BookBookmark], highlights: [TextHighlight]) {
+        self.schemaVersion = schemaVersion
+        self.bookmarks = bookmarks
+        self.highlights = highlights
+    }
 }
 
 @MainActor
@@ -260,10 +269,19 @@ final class AnnotationStore {
         }
         bookmarks = decoded.bookmarks
         highlights = decoded.highlights
+
+        // One-time schema migration: persist explicitly inferred `format` fields on disk for legacy v1 archives
+        if (decoded.schemaVersion ?? 1) < AnnotationArchive.currentSchemaVersion {
+            persist()
+        }
     }
 
     private func persist() {
-        let archive = AnnotationArchive(bookmarks: bookmarks, highlights: highlights)
+        let archive = AnnotationArchive(
+            schemaVersion: AnnotationArchive.currentSchemaVersion,
+            bookmarks: bookmarks,
+            highlights: highlights
+        )
         guard let data = try? JSONEncoder().encode(archive) else { return }
         try? data.write(to: fileURL, options: [.atomic])
     }

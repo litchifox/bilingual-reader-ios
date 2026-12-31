@@ -146,27 +146,47 @@ struct TextHighlight: Codable, Identifiable, Hashable, Sendable {
         id = try c.decode(UUID.self, forKey: .id)
         bookId = try c.decode(String.self, forKey: .bookId)
         language = try c.decode(String.self, forKey: .language)
-        if let decodedFormat = try c.decodeIfPresent(BookFormat.self, forKey: .format) {
-            format = decodedFormat
-        } else {
-            switch language {
-            case "epub": format = .epub
-            case "pdf": format = .pdf
-            default: format = .json
-            }
-        }
         chapterIndex = try c.decode(Int.self, forKey: .chapterIndex)
         chapterId = try c.decodeIfPresent(String.self, forKey: .chapterId)
         chapterTitle = try c.decode(String.self, forKey: .chapterTitle)
         blockId = try c.decode(String.self, forKey: .blockId)
+        pdfRects = try c.decodeIfPresent([[Double]].self, forKey: .pdfRects)
+        if let decodedFormat = try c.decodeIfPresent(BookFormat.self, forKey: .format) {
+            format = decodedFormat
+        } else {
+            format = Self.inferLegacyFormat(
+                language: language,
+                chapterId: chapterId,
+                blockId: blockId,
+                pdfRects: pdfRects
+            )
+        }
         utf16Start = try c.decode(Int.self, forKey: .utf16Start)
         utf16Length = try c.decode(Int.self, forKey: .utf16Length)
         color = try c.decode(HighlightColor.self, forKey: .color)
         quote = try c.decode(String.self, forKey: .quote)
         note = try c.decode(String.self, forKey: .note)
-        pdfRects = try c.decodeIfPresent([[Double]].self, forKey: .pdfRects)
         createdAt = try c.decode(Date.self, forKey: .createdAt)
         updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+    }
+
+    static func inferLegacyFormat(
+        language: String,
+        chapterId: String?,
+        blockId: String,
+        pdfRects: [[Double]]?
+    ) -> BookFormat {
+        if language == "epub" { return .epub }
+        if language == "pdf" || pdfRects != nil || blockId.hasPrefix("page-") { return .pdf }
+        if chapterId == nil {
+            let adocPrefixes = ["p-", "q-", "v-", "li-", "ol-", "adm-", "h1-", "h2-", "h3-", "h4-", "h5-", "h6-"]
+            if adocPrefixes.contains(where: { prefix in
+                blockId.hasPrefix(prefix) && blockId.dropFirst(prefix.count).allSatisfy(\.isNumber) && blockId.count > prefix.count
+            }) {
+                return .asciidoc
+            }
+        }
+        return .json
     }
 
     var nsRange: NSRange {

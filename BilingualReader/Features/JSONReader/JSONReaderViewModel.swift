@@ -15,8 +15,12 @@ final class JSONReaderViewModel {
     var currentChapterIndex: Int = 0
     var currentBlockId: String?
     var currentCharOffset: Int = 0
+    var currentCharOffsetLanguage: String?
+    var currentCharOffsetFraction: Double?
     var pendingScrollBlockId: String?
     var pendingCharOffset: Int?
+    var pendingCharOffsetLanguage: String?
+    var pendingCharOffsetFraction: Double?
     var pendingLandOnLastPage: Bool = false
     var scrollResetVersion: Int = 0
 
@@ -83,6 +87,7 @@ final class JSONReaderViewModel {
         at index: Int,
         scrollTo blockId: String? = nil,
         charOffset: Int? = nil,
+        charOffsetLanguage: String? = nil,
         landOnLastPage: Bool = false
     ) {
         guard index >= 0 && index < chapters.count else { return }
@@ -94,18 +99,35 @@ final class JSONReaderViewModel {
         if landOnLastPage {
             currentBlockId = chapters[index].blocks.last?.id ?? firstBlockId
             currentCharOffset = 0
+            currentCharOffsetLanguage = nil
+            currentCharOffsetFraction = nil
             pendingScrollBlockId = nil
             pendingCharOffset = nil
+            pendingCharOffsetLanguage = nil
+            pendingCharOffsetFraction = nil
         } else if let blockId, (blockId != firstBlockId || (charOffset ?? 0) > 0) {
             currentBlockId = blockId
             currentCharOffset = max(0, charOffset ?? 0)
+            currentCharOffsetLanguage = charOffsetLanguage
+            currentCharOffsetFraction = computeCharFraction(
+                blockId: blockId,
+                charOffset: currentCharOffset,
+                language: charOffsetLanguage,
+                in: chapters[index]
+            )
             pendingScrollBlockId = blockId
             pendingCharOffset = charOffset
+            pendingCharOffsetLanguage = charOffsetLanguage
+            pendingCharOffsetFraction = currentCharOffsetFraction
         } else {
             currentBlockId = firstBlockId
             currentCharOffset = 0
+            currentCharOffsetLanguage = nil
+            currentCharOffsetFraction = nil
             pendingScrollBlockId = nil
             pendingCharOffset = nil
+            pendingCharOffsetLanguage = nil
+            pendingCharOffsetFraction = nil
             if isSameChapter {
                 scrollResetVersion += 1
             }
@@ -123,11 +145,20 @@ final class JSONReaderViewModel {
         selectChapter(at: currentChapterIndex + 1)
     }
 
-    func recordVisibleBlock(_ blockId: String, charOffset: Int = 0) {
+    func recordVisibleBlock(_ blockId: String, charOffset: Int = 0, language: String? = nil) {
         let clampedOffset = max(0, charOffset)
-        guard currentBlockId != blockId || currentCharOffset != clampedOffset else { return }
+        guard currentBlockId != blockId || currentCharOffset != clampedOffset || currentCharOffsetLanguage != language else { return }
         currentBlockId = blockId
         currentCharOffset = clampedOffset
+        currentCharOffsetLanguage = language
+        if let chapter = currentChapter {
+            currentCharOffsetFraction = computeCharFraction(
+                blockId: blockId,
+                charOffset: clampedOffset,
+                language: language,
+                in: chapter
+            )
+        }
         persistProgress(debounced: true)
     }
 
@@ -156,22 +187,53 @@ final class JSONReaderViewModel {
                sorted[currentChapterIndex].blocks.contains(where: { $0.id == bId }) {
                 currentBlockId = bId
                 currentCharOffset = max(0, saved.charOffset ?? 0)
-                let shouldJump = (bId != firstBlockId) || currentCharOffset > 0
+                currentCharOffsetLanguage = saved.charOffsetLanguage
+                currentCharOffsetFraction = saved.charOffsetFraction ?? computeCharFraction(
+                    blockId: bId,
+                    charOffset: currentCharOffset,
+                    language: saved.charOffsetLanguage,
+                    in: sorted[currentChapterIndex]
+                )
+                let shouldJump = (bId != firstBlockId) || currentCharOffset > 0 || (currentCharOffsetFraction ?? 0) > 0
                 pendingScrollBlockId = shouldJump ? bId : nil
                 pendingCharOffset = shouldJump ? currentCharOffset : nil
+                pendingCharOffsetLanguage = shouldJump ? currentCharOffsetLanguage : nil
+                pendingCharOffsetFraction = shouldJump ? currentCharOffsetFraction : nil
             } else {
                 currentBlockId = firstBlockId
                 currentCharOffset = 0
+                currentCharOffsetLanguage = nil
+                currentCharOffsetFraction = nil
                 pendingScrollBlockId = nil
                 pendingCharOffset = nil
+                pendingCharOffsetLanguage = nil
+                pendingCharOffsetFraction = nil
             }
         } else {
             currentChapterIndex = 0
             currentBlockId = sorted.first?.blocks.first?.id
             currentCharOffset = 0
+            currentCharOffsetLanguage = nil
+            currentCharOffsetFraction = nil
             pendingScrollBlockId = nil
             pendingCharOffset = nil
+            pendingCharOffsetLanguage = nil
+            pendingCharOffsetFraction = nil
         }
+    }
+
+    private func computeCharFraction(
+        blockId: String,
+        charOffset: Int,
+        language: String?,
+        in chapter: BookChapter
+    ) -> Double? {
+        guard charOffset > 0,
+              let block = chapter.blocks.first(where: { $0.id == blockId }) else { return nil }
+        let sourceText = (language == "zh") ? block.zh : block.en
+        let totalLen = (sourceText as NSString).length
+        guard totalLen > 0 else { return nil }
+        return max(0, min(1, Double(charOffset) / Double(totalLen)))
     }
 
     private func persistProgress(debounced: Bool) {
@@ -192,6 +254,8 @@ final class JSONReaderViewModel {
             chapterId: chapter.id,
             blockId: currentBlockId,
             charOffset: currentCharOffset,
+            charOffsetLanguage: currentCharOffsetLanguage,
+            charOffsetFraction: currentCharOffsetFraction,
             scrollFraction: inChapterFraction,
             overallFraction: overallProgressFraction,
             lastReadAt: Date()

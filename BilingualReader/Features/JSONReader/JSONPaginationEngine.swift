@@ -39,8 +39,10 @@ enum JSONPaginationEngine {
     }
 
     private struct CacheKey: Hashable {
+        let bookId: String
         let chapterId: String
         let blockCount: Int
+        let contentSignature: Int
         let widthBucket: Int
         let heightBucket: Int
         let readingMode: ReadingMode
@@ -57,10 +59,22 @@ enum JSONPaginationEngine {
     private static var cacheOrder: [CacheKey] = []
     private static let maxCacheEntries = 24
 
-    static func cachedPaginate(chapter: BookChapter, spec: LayoutSpec) -> [JSONChapterPage] {
+    static func cachedPaginate(bookId: String, chapter: BookChapter, spec: LayoutSpec) -> [JSONChapterPage] {
+        var hasher = Hasher()
+        hasher.combine(chapter.title.en)
+        hasher.combine(chapter.title.zh)
+        for block in chapter.blocks {
+            hasher.combine(block.id)
+            hasher.combine(block.en.utf16.count)
+            hasher.combine(block.zh.utf16.count)
+        }
+        let contentSig = hasher.finalize()
+
         let key = CacheKey(
+            bookId: bookId,
             chapterId: chapter.id,
             blockCount: chapter.blocks.count,
+            contentSignature: contentSig,
             widthBucket: Int(round(spec.viewportWidth / 4)),
             heightBucket: Int(round(spec.viewportHeight / 4)),
             readingMode: spec.readingMode,
@@ -173,6 +187,8 @@ enum JSONPaginationEngine {
         in pages: [JSONChapterPage],
         containing blockId: String?,
         charOffset: Int? = nil,
+        charOffsetLanguage: String? = nil,
+        charOffsetFraction: Double? = nil,
         isChineseOffset: Bool = false
     ) -> Int {
         guard let blockId else { return 0 }
@@ -180,17 +196,53 @@ enum JSONPaginationEngine {
             pages[idx].items.contains { $0.block.id == blockId }
         }
         guard !matchingIndices.isEmpty else { return 0 }
-        guard let charOffset, charOffset > 0, matchingIndices.count > 1 else {
+        guard matchingIndices.count > 1 else {
             return matchingIndices[0]
         }
 
-        // Pick the last page whose slice starts at or before charOffset (exact intra-paragraph resume!)
+        let targetLang = isChineseOffset ? "zh" : "en"
+        let isCrossLanguage = (charOffsetLanguage != nil && charOffsetLanguage != targetLang)
+
+        // Resolve effective offset in the target language's UTF-16 coordinate space
+        let effectiveOffset: Int
+        if isCrossLanguage {
+            // Collect total length of this block in target language across all its slices
+            let allSlices = matchingIndices.flatMap { pages[$0].items.filter { $0.block.id == blockId } }
+            let targetTotalLen = allSlices.reduce(0) { acc, item in
+                acc + ((isChineseOffset ? item.block.zh : item.block.en) as NSString).length
+            }
+            if let frac = charOffsetFraction, frac > 0, targetTotalLen > 0 {
+                effectiveOffset = Int(round(max(0, min(1, frac)) * Double(targetTotalLen)))
+            } else if let raw = charOffset, raw > 0, targetTotalLen > 0 {
+                let sourceTotalLen = allSlices.reduce(0) { acc, item in
+                    acc + ((isChineseOffset ? item.block.en : item.block.zh) as NSString).length
+                }
+                let ratio = sourceTotalLen > 0 ? max(0, min(1, Double(raw) / Double(sourceTotalLen))) : 0
+                effectiveOffset = Int(round(ratio * Double(targetTotalLen)))
+            } else {
+                effectiveOffset = 0
+            }
+        } else if let raw = charOffset, raw > 0 {
+            effectiveOffset = raw
+        } else if let frac = charOffsetFraction, frac > 0 {
+            let allSlices = matchingIndices.flatMap { pages[$0].items.filter { $0.block.id == blockId } }
+            let targetTotalLen = allSlices.reduce(0) { acc, item in
+                acc + ((isChineseOffset ? item.block.zh : item.block.en) as NSString).length
+            }
+            effectiveOffset = Int(round(max(0, min(1, frac)) * Double(targetTotalLen)))
+        } else {
+            return matchingIndices[0]
+        }
+
+        guard effectiveOffset > 0 else { return matchingIndices[0] }
+
+        // Pick the last page whose slice starts at or before effectiveOffset
         var bestPage = matchingIndices[0]
         for pageIdx in matchingIndices {
             let slices = pages[pageIdx].items.filter { $0.block.id == blockId }
             for slice in slices {
                 let sliceStart = isChineseOffset ? slice.zhUTF16Offset : slice.enUTF16Offset
-                if sliceStart <= charOffset {
+                if sliceStart <= effectiveOffset {
                     bestPage = pageIdx
                 }
             }

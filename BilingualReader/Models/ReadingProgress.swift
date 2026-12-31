@@ -7,6 +7,8 @@ struct ReadingProgress: Codable, Equatable, Sendable {
     var chapterId: String?
     var blockId: String?
     var charOffset: Int?
+    var charOffsetLanguage: String?
+    var charOffsetFraction: Double?
     var scrollFraction: Double
     var overallFraction: Double
     var lastReadAt: Date
@@ -18,6 +20,8 @@ struct ReadingProgress: Codable, Equatable, Sendable {
         chapterId: String?,
         blockId: String?,
         charOffset: Int? = nil,
+        charOffsetLanguage: String? = nil,
+        charOffsetFraction: Double? = nil,
         scrollFraction: Double,
         overallFraction: Double,
         lastReadAt: Date
@@ -28,6 +32,8 @@ struct ReadingProgress: Codable, Equatable, Sendable {
         self.chapterId = chapterId
         self.blockId = blockId
         self.charOffset = charOffset
+        self.charOffsetLanguage = charOffsetLanguage
+        self.charOffsetFraction = charOffsetFraction
         self.scrollFraction = scrollFraction
         self.overallFraction = overallFraction
         self.lastReadAt = lastReadAt

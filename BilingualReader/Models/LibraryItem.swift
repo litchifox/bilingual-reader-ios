@@ -120,11 +120,12 @@ struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
     var isFavorite: Bool
     var category: String
     var coverRelativePath: String?
+    var contentFingerprint: String?
 
     enum CodingKeys: String, CodingKey {
         case id, slug, titleEn, titleZh, authorEn, authorZh, edition, source
         case assets, chapterCount, enWords, zhChars, updatedAt
-        case isFavorite, category, coverRelativePath
+        case isFavorite, category, coverRelativePath, contentFingerprint
     }
 
     init(
@@ -143,7 +144,8 @@ struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
         updatedAt: Date,
         isFavorite: Bool = false,
         category: String = "",
-        coverRelativePath: String? = nil
+        coverRelativePath: String? = nil,
+        contentFingerprint: String? = nil
     ) {
         self.id = id
         self.slug = slug
@@ -161,6 +163,7 @@ struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
         self.isFavorite = isFavorite
         self.category = category
         self.coverRelativePath = coverRelativePath
+        self.contentFingerprint = contentFingerprint
     }
 
     init(from decoder: Decoder) throws {
@@ -181,6 +184,7 @@ struct LibraryBook: Codable, Identifiable, Hashable, Sendable {
         isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
         category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
         coverRelativePath = try c.decodeIfPresent(String.self, forKey: .coverRelativePath)
+        contentFingerprint = try c.decodeIfPresent(String.self, forKey: .contentFingerprint)
     }
 
     var displayTitle: String {

@@ -605,7 +605,7 @@ final class BilingualReaderTests: XCTestCase {
         )
 
         JSONPaginationEngine.clearCache()
-        let pages = JSONPaginationEngine.cachedPaginate(chapter: ch1, spec: spec)
+        let pages = JSONPaginationEngine.cachedPaginate(bookId: "the-conquest-of-happiness", chapter: ch1, spec: spec)
         let slices = pages.flatMap(\.items).filter { $0.block.id == "ch01-b005" }
         XCTAssertGreaterThanOrEqual(slices.count, 2)
 
@@ -613,6 +613,253 @@ final class BilingualReaderTests: XCTestCase {
         let secondSliceOffset = slices[1].enUTF16Offset
         let resumedPage = JSONPaginationEngine.pageIndex(in: pages, containing: "ch01-b005", charOffset: secondSliceOffset + 5)
         XCTAssertGreaterThan(resumedPage, firstPage)
+
+        // Cross-language positioning: English mid-paragraph offset should map proportionally in Chinese mode
+        let totalEnLen = (ch1.blocks.first(where: { $0.id == "ch01-b005" })!.en as NSString).length
+        let midEnOffset = totalEnLen / 2
+        let midFraction = Double(midEnOffset) / Double(totalEnLen)
+        let crossLangPage = JSONPaginationEngine.pageIndex(
+            in: pages,
+            containing: "ch01-b005",
+            charOffset: midEnOffset,
+            charOffsetLanguage: "en",
+            charOffsetFraction: midFraction,
+            isChineseOffset: true
+        )
+        let lastSlicePage = JSONPaginationEngine.pageIndex(
+            in: pages,
+            containing: "ch01-b005",
+            charOffset: totalEnLen,
+            charOffsetLanguage: "en",
+            charOffsetFraction: 1.0,
+            isChineseOffset: true
+        )
+        XCTAssertGreaterThanOrEqual(crossLangPage, firstPage)
+        XCTAssertLessThanOrEqual(crossLangPage, lastSlicePage)
+    }
+
+    func testPaginationCacheDoesNotCollideAcrossBooks() {
+        JSONPaginationEngine.clearCache()
+        let spec = JSONPaginationEngine.LayoutSpec(
+            viewportWidth: 393,
+            viewportHeight: 680,
+            readingMode: .bilingual,
+            fontFamily: .literaryMixed,
+            englishFontSize: 16.8,
+            chineseFontSize: 17.5,
+            lineSpacingMultiplier: 1.68,
+            paragraphSpacing: 20,
+            isFirstChapter: true
+        )
+
+        let bookAChapter = BookChapter(
+            id: "00-frontmatter",
+            order: 0,
+            partId: "frontmatter",
+            title: BilingualText(en: "Preface A", zh: "前言 A"),
+            blocks: [BookBlock(id: "b1", type: .paragraph, en: "Book Alpha unique text.", zh: "甲书正文。")]
+        )
+        let bookBChapter = BookChapter(
+            id: "00-frontmatter",
+            order: 0,
+            partId: "frontmatter",
+            title: BilingualText(en: "Preface B", zh: "前言 B"),
+            blocks: [BookBlock(id: "b1", type: .paragraph, en: "Book Beta completely different content.", zh: "乙书正文。")]
+        )
+
+        let pagesA = JSONPaginationEngine.cachedPaginate(bookId: "book-alpha", chapter: bookAChapter, spec: spec)
+        let pagesB = JSONPaginationEngine.cachedPaginate(bookId: "book-beta", chapter: bookBChapter, spec: spec)
+
+        XCTAssertEqual(pagesA.first?.items.first?.block.en, "Book Alpha unique text.")
+        XCTAssertEqual(pagesB.first?.items.first?.block.en, "Book Beta completely different content.")
+    }
+
+    @MainActor
+    func testLegacyV1HighlightsMigrationInfersAsciiDocAndPersistsV2() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("legacy-hl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Simulate legacy v1 reader-annotations.json without `format` or `schemaVersion`
+        let now = Date().timeIntervalSinceReferenceDate
+        let legacyJSON: [String: Any] = [
+            "bookmarks": [],
+            "highlights": [
+                [
+                    "id": UUID().uuidString,
+                    "bookId": "book-1",
+                    "chapterIndex": 0,
+                    "chapterTitle": "Doc",
+                    "blockId": "p-12",
+                    "language": "zh",
+                    "utf16Start": 0,
+                    "utf16Length": 5,
+                    "color": "yellow",
+                    "quote": "AsciiDoc 段落",
+                    "note": "",
+                    "createdAt": now,
+                    "updatedAt": now
+                ],
+                [
+                    "id": UUID().uuidString,
+                    "bookId": "book-1",
+                    "chapterIndex": 1,
+                    "chapterId": "01-ch1",
+                    "chapterTitle": "Ch 1",
+                    "blockId": "ch01-b001",
+                    "language": "en",
+                    "utf16Start": 0,
+                    "utf16Length": 7,
+                    "color": "blue",
+                    "quote": "Animals",
+                    "note": "",
+                    "createdAt": now,
+                    "updatedAt": now
+                ],
+                [
+                    "id": UUID().uuidString,
+                    "bookId": "book-1",
+                    "chapterIndex": 3,
+                    "chapterTitle": "Page 4",
+                    "blockId": "page-3",
+                    "language": "pdf",
+                    "utf16Start": 0,
+                    "utf16Length": 4,
+                    "color": "pink",
+                    "quote": "PDF",
+                    "note": "",
+                    "createdAt": now,
+                    "updatedAt": now
+                ]
+            ]
+        ]
+        let fileURL = tempDir.appendingPathComponent("reader-annotations.json")
+        let rawData = try JSONSerialization.data(withJSONObject: legacyJSON)
+        try rawData.write(to: fileURL)
+
+        let store = AnnotationStore(directory: tempDir)
+        XCTAssertEqual(store.highlights(for: "book-1", format: .asciidoc).count, 1)
+        XCTAssertEqual(store.highlights(for: "book-1", format: .json).count, 1)
+        XCTAssertEqual(store.highlights(for: "book-1", format: .pdf).count, 1)
+
+        // Verify v2 schemaVersion was persisted back to disk
+        let persistedData = try Data(contentsOf: fileURL)
+        let persisted = try JSONDecoder().decode(AnnotationArchive.self, from: persistedData)
+        XCTAssertEqual(persisted.schemaVersion, AnnotationArchive.currentSchemaVersion)
+    }
+
+    @MainActor
+    func testBackupVersionValidationAndLocalBookFingerprintRemapping() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bk-remap-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let suite = UserDefaults(suiteName: "test.bk.remap.\(UUID().uuidString)")!
+        let lib = LibraryStore(documentsDirectory: dir, defaults: suite)
+        let set = ReaderSettings(defaults: suite)
+        let prog = ProgressStore(directory: dir)
+        let ann = AnnotationStore(directory: dir)
+        let stat = ReadingStatsStore(directory: dir)
+
+        // 1. Reject invalid format
+        XCTAssertThrowsError(try BackupService.validateAndDecode(Data("{\"foo\":1}".utf8))) { error in
+            XCTAssertEqual(error as? BackupError, .invalidBackupFormat)
+        }
+
+        // 2. Reject unsupported future major version 2.0
+        let futurePayload = ReaderBackupPayload(
+            schemaVersion: "2.0",
+            exportedAt: Date(),
+            settings: ReaderSettingsSnapshot(),
+            repoOwner: "litchifox",
+            repoName: "bilingual-books",
+            repoBranch: "main",
+            bookMetadata: [],
+            progress: [:],
+            lastOpenedSession: nil,
+            annotations: AnnotationArchive(bookmarks: [], highlights: []),
+            stats: ReadingStatsArchive(dailySeconds: ["2026-12-31": 60], bookSeconds: [:])
+        )
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        let futureData = try enc.encode(futurePayload)
+        XCTAssertThrowsError(try BackupService.validateAndDecode(futureData)) { error in
+            XCTAssertEqual(error as? BackupError, .unsupportedSchemaVersion("2.0"))
+        }
+
+        // 3. Re-associate a local imported file whose legacy backup had an old random local-xxxx bookId
+        let sampleLocalMD = dir.appendingPathComponent("MyNotes.md")
+        try "# My Local Book / 我的本地书\n\n> Hello world\n\n你好世界\n".write(to: sampleLocalMD, atomically: true, encoding: .utf8)
+        let imported = try lib.importLocalFile(from: sampleLocalMD)
+        XCTAssertNotNil(imported.contentFingerprint)
+
+        let oldRandomId = "local-deadbeef"
+        let backupWithOldId = ReaderBackupPayload(
+            schemaVersion: "1.1",
+            exportedAt: Date(),
+            settings: ReaderSettingsSnapshot(),
+            repoOwner: "litchifox",
+            repoName: "bilingual-books",
+            repoBranch: "main",
+            bookMetadata: [
+                BookMetadataBackup(
+                    bookId: oldRandomId,
+                    slug: oldRandomId,
+                    isFavorite: true,
+                    category: "个人笔记",
+                    contentFingerprint: imported.contentFingerprint,
+                    titleEn: imported.titleEn,
+                    titleZh: imported.titleZh
+                )
+            ],
+            progress: [
+                "\(oldRandomId)::markdown": ReadingProgress(
+                    bookId: oldRandomId,
+                    format: .markdown,
+                    chapterIndex: 0,
+                    chapterId: nil,
+                    blockId: "p-3",
+                    scrollFraction: 0.6,
+                    overallFraction: 0.6,
+                    lastReadAt: Date()
+                )
+            ],
+            lastOpenedSession: LastOpenedSession(bookId: oldRandomId, format: .markdown, openedAt: Date()),
+            annotations: AnnotationArchive(
+                bookmarks: [
+                    BookBookmark(
+                        bookId: oldRandomId,
+                        format: .markdown,
+                        chapterIndex: 0,
+                        chapterId: nil,
+                        blockId: "p-3",
+                        title: "我的本地书",
+                        snippet: "你好世界"
+                    )
+                ],
+                highlights: []
+            ),
+            stats: ReadingStatsArchive(dailySeconds: ["2026-12-31": 420], bookSeconds: [oldRandomId: 420])
+        )
+
+        let backupData = try enc.encode(backupWithOldId)
+        let summary = try BackupService.restore(
+            from: backupData,
+            libraryStore: lib,
+            settings: set,
+            progressStore: prog,
+            annotationStore: ann,
+            statsStore: stat,
+            replace: false
+        )
+
+        XCTAssertEqual(summary.remappedBooksCount, 1)
+        XCTAssertEqual(prog.progress(for: imported.id, format: .markdown)?.blockId, "p-3")
+        XCTAssertEqual(prog.lastOpenedSession?.bookId, imported.id)
+        XCTAssertEqual(ann.bookmarks(for: imported.id, format: .markdown).count, 1)
+        XCTAssertEqual(stat.seconds(for: imported.id), 420)
+        XCTAssertEqual(lib.books.first(where: { $0.id == imported.id })?.isFavorite, true)
+        XCTAssertEqual(lib.books.first(where: { $0.id == imported.id })?.category, "个人笔记")
     }
 
     @MainActor
@@ -778,11 +1025,11 @@ final class BilingualReaderTests: XCTestCase {
         )
         JSONPaginationEngine.clearCache()
         let coldStart = Date()
-        let pagesCold = JSONPaginationEngine.cachedPaginate(chapter: decoded.chapters[0], spec: spec)
+        let pagesCold = JSONPaginationEngine.cachedPaginate(bookId: decoded.id, chapter: decoded.chapters[0], spec: spec)
         let coldTime = Date().timeIntervalSince(coldStart)
 
         let warmStart = Date()
-        let pagesWarm = JSONPaginationEngine.cachedPaginate(chapter: decoded.chapters[0], spec: spec)
+        let pagesWarm = JSONPaginationEngine.cachedPaginate(bookId: decoded.id, chapter: decoded.chapters[0], spec: spec)
         let warmTime = Date().timeIntervalSince(warmStart)
 
         XCTAssertEqual(pagesCold.count, pagesWarm.count)

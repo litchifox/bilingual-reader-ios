@@ -1,0 +1,156 @@
+import XCTest
+@testable import BilingualReader
+
+final class BilingualReaderTests: XCTestCase {
+    private var sampleDirectory: URL {
+        let bundleURL = Bundle.main.resourceURL!.appendingPathComponent("SampleBooks/the-conquest-of-happiness")
+        return bundleURL
+    }
+
+    func testDecodeBundledBookJSON() throws {
+        let url = sampleDirectory.appendingPathComponent("book.json")
+        let data = try Data(contentsOf: url)
+        let book = try JSONDecoder().decode(StructuredBook.self, from: data)
+
+        XCTAssertEqual(book.id, "the-conquest-of-happiness")
+        XCTAssertEqual(book.title.en, "The Conquest of Happiness")
+        XCTAssertEqual(book.title.zh, "幸福之路")
+        XCTAssertEqual(book.author.en, "Bertrand Russell")
+        XCTAssertEqual(book.chapters.count, 18)
+        XCTAssertEqual(book.parts.count, 3)
+        XCTAssertEqual(book.footnotes.count, 4)
+
+        let epigraphBlock = book.sortedChapters[0].blocks.first { $0.type == .verse }
+        XCTAssertNotNil(epigraphBlock)
+        XCTAssertEqual(epigraphBlock?.attribution?.en, "Walt Whitman")
+
+        let fn = book.footnote(for: "ch02-1")
+        XCTAssertNotNil(fn)
+        XCTAssertTrue(fn?.en.contains("Ecclesiastes") == true)
+    }
+
+    func testInlineMarkupParserTokensAndLinks() {
+        let input = "What did Solomon[^ch02-1] know about *ennui* and **happiness**?"
+        let tokens = InlineMarkupParser.tokenize(input)
+
+        XCTAssertEqual(
+            tokens,
+            [
+                .text("What did Solomon"),
+                .footnoteRef(id: "ch02-1", label: "1"),
+                .text(" know about "),
+                .italic("ennui"),
+                .text(" and "),
+                .bold("happiness"),
+                .text("?")
+            ]
+        )
+
+        let style = InlineMarkupParser.StyleConfig(
+            baseFont: .systemFont(ofSize: 16),
+            italicFont: .italicSystemFont(ofSize: 16),
+            boldFont: .boldSystemFont(ofSize: 16),
+            boldItalicFont: .boldSystemFont(ofSize: 16),
+            textColor: .label,
+            accentColor: .systemBlue,
+            lineSpacing: 4,
+            alignment: .natural
+        )
+        let attributed = InlineMarkupParser.buildAttributedString(from: input, style: style)
+        var foundLink: URL?
+        attributed.enumerateAttribute(.link, in: NSRange(location: 0, length: attributed.length)) { value, _, _ in
+            if let url = value as? URL {
+                foundLink = url
+            }
+        }
+        XCTAssertEqual(foundLink?.scheme, InlineMarkupParser.footnoteURLScheme)
+        XCTAssertEqual(foundLink?.host, "ch02-1")
+    }
+
+    func testBundledEPUB3ExtractionAndParsing() throws {
+        let epubURL = sampleDirectory.appendingPathComponent("The-Conquest-of-Happiness-Bilingual.epub")
+        let tempCache = FileManager.default.temporaryDirectory.appendingPathComponent("epub-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempCache) }
+
+        let pkg = try EPUBParser.parse(epubURL: epubURL, cacheBaseDirectory: tempCache)
+        XCTAssertTrue(pkg.title.contains("The Conquest of Happiness"))
+        XCTAssertTrue(pkg.author.contains("Bertrand Russell"))
+        XCTAssertGreaterThanOrEqual(pkg.spine.count, 10)
+        XCTAssertGreaterThanOrEqual(pkg.toc.count, 10)
+
+        for item in pkg.spine {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: item.fileURL.path), "Missing spine file \(item.href)")
+        }
+    }
+
+    func testBundledMarkdownParsing() throws {
+        let mdURL = sampleDirectory.appendingPathComponent("The-Conquest-of-Happiness-Bilingual.md")
+        let raw = try String(contentsOf: mdURL, encoding: .utf8)
+        let doc = BilingualMarkdownParser.parse(raw)
+
+        XCTAssertEqual(doc.title, "The Conquest of Happiness / 幸福之路")
+        XCTAssertGreaterThanOrEqual(doc.headings.count, 18)
+
+        let quoteCount = doc.nodes.filter {
+            if case .blockquote = $0.kind { return true }
+            return false
+        }.count
+        let paraCount = doc.nodes.filter {
+            if case .paragraph = $0.kind { return true }
+            return false
+        }.count
+
+        XCTAssertGreaterThan(quoteCount, 150)
+        XCTAssertGreaterThan(paraCount, 150)
+    }
+
+    func testGitHubTreeBookDiscovery() {
+        let entries: [GitHubTreeResponse.Entry] = [
+            .init(path: "README.md", type: "blob", sha: "000"),
+            .init(path: "the-conquest-of-happiness/README.md", type: "blob", sha: "100"),
+            .init(path: "the-conquest-of-happiness/TRANSLATION_BIBLE.md", type: "blob", sha: "101"),
+            .init(path: "the-conquest-of-happiness/The-Conquest-of-Happiness-Bilingual.md", type: "blob", sha: "102"),
+            .init(path: "the-conquest-of-happiness/dist/book.json", type: "blob", sha: "103"),
+            .init(path: "the-conquest-of-happiness/dist/The-Conquest-of-Happiness-Bilingual.html", type: "blob", sha: "104"),
+            .init(path: "the-conquest-of-happiness/dist/The-Conquest-of-Happiness-Bilingual.epub", type: "blob", sha: "105"),
+            .init(path: "meditations/dist/book.json", type: "blob", sha: "201"),
+            .init(path: "meditations/Meditations-Bilingual.md", type: "blob", sha: "202")
+        ]
+
+        let discovered = GitHubLibraryService.extractBooks(from: entries)
+        XCTAssertEqual(discovered.count, 2)
+        XCTAssertEqual(discovered[0].slug, "meditations")
+        XCTAssertEqual(discovered[0].files[.json]?.sha, "201")
+        XCTAssertEqual(discovered[0].files[.markdown]?.path, "meditations/Meditations-Bilingual.md")
+
+        XCTAssertEqual(discovered[1].slug, "the-conquest-of-happiness")
+        XCTAssertEqual(discovered[1].files.count, 4)
+        XCTAssertEqual(discovered[1].files[.epub]?.sha, "105")
+    }
+
+    @MainActor
+    func testProgressStorePersistenceRoundTrip() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("progress-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store1 = ProgressStore(directory: tempDir)
+        let saved = ReadingProgress(
+            bookId: "the-conquest-of-happiness",
+            format: .json,
+            chapterIndex: 3,
+            chapterId: "03-competition",
+            blockId: "ch03-b005",
+            scrollFraction: 0.45,
+            overallFraction: 0.21,
+            lastReadAt: Date()
+        )
+        store1.save(saved)
+
+        let store2 = ProgressStore(directory: tempDir)
+        let restored = store2.progress(for: "the-conquest-of-happiness", format: .json)
+        XCTAssertEqual(restored?.chapterIndex, 3)
+        XCTAssertEqual(restored?.blockId, "ch03-b005")
+        XCTAssertEqual(restored?.percentText, "21%")
+    }
+}

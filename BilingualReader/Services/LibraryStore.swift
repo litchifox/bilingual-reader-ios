@@ -1,0 +1,492 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class LibraryStore {
+    private static let catalogFileName = "library-catalog.json"
+    private static let repoConfigKey = "com.litchifox.bilingualreader.github.config.v1"
+    private static let etagKey = "com.litchifox.bilingualreader.github.etag.v1"
+
+    private let documentsDir: URL
+    private let libraryDir: URL
+    private let defaults: UserDefaults
+    private let githubService: GitHubLibraryService
+
+    private(set) var books: [LibraryBook] = []
+    private(set) var isSyncing = false
+    private(set) var downloadingBookKey: String?
+    var syncStatusMessage: String?
+    var lastSyncedAt: Date?
+    var errorMessage: String?
+
+    var repoConfig: GitHubRepoConfig {
+        didSet {
+            if let data = try? JSONEncoder().encode(repoConfig) {
+                defaults.set(data, forKey: Self.repoConfigKey)
+            }
+            defaults.removeObject(forKey: Self.etagKey)
+        }
+    }
+
+    init(
+        documentsDirectory: URL? = nil,
+        defaults: UserDefaults = .standard,
+        githubService: GitHubLibraryService = GitHubLibraryService()
+    ) {
+        let docs = documentsDirectory ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        self.documentsDir = docs
+        self.libraryDir = docs.appendingPathComponent("Library", isDirectory: true)
+        self.defaults = defaults
+        self.githubService = githubService
+
+        if let data = defaults.data(forKey: Self.repoConfigKey),
+           let decoded = try? JSONDecoder().decode(GitHubRepoConfig.self, from: data) {
+            self.repoConfig = decoded
+        } else {
+            self.repoConfig = GitHubRepoConfig()
+        }
+
+        try? FileManager.default.createDirectory(at: libraryDir, withIntermediateDirectories: true)
+        loadCatalog()
+        ensureBundledSamplePresent()
+    }
+
+    // MARK: - Resolving Local Files
+
+    func localFileURL(for book: LibraryBook, format: BookFormat) -> URL? {
+        guard let asset = book.assets[format],
+              let relativePath = asset.localRelativePath else { return nil }
+
+        if book.source == .bundled && asset.cachedSHA == nil {
+            if let bundleRoot = Bundle.main.resourceURL {
+                let candidate = bundleRoot.appendingPathComponent(relativePath)
+                if FileManager.default.fileExists(atPath: candidate.path) {
+                    return candidate
+                }
+            }
+        }
+
+        let sandboxURL = libraryDir.appendingPathComponent(relativePath)
+        if FileManager.default.fileExists(atPath: sandboxURL.path) {
+            return sandboxURL
+        }
+        return nil
+    }
+
+    /// Ensures the requested format is available locally (downloading from GitHub on demand if needed).
+    func prepareLaunchTarget(for book: LibraryBook, format: BookFormat) async throws -> ReaderLaunchTarget {
+        if let localURL = localFileURL(for: book, format: format),
+           !(book.assets[format]?.hasUpdate ?? false) {
+            return ReaderLaunchTarget(book: book, format: format, fileURL: localURL)
+        }
+
+        guard let asset = book.assets[format], let remotePath = asset.remoteRepoPath else {
+            if let fallbackURL = localFileURL(for: book, format: format) {
+                return ReaderLaunchTarget(book: book, format: format, fileURL: fallbackURL)
+            }
+            throw NSError(domain: "LibraryStore", code: 404, userInfo: [NSLocalizedDescriptionKey: "找不到该格式的本地或远程文件"])
+        }
+
+        let key = "\(book.id)::\(format.rawValue)"
+        downloadingBookKey = key
+        defer { downloadingBookKey = nil }
+
+        let savedURL = try await downloadAndCacheAsset(
+            bookId: book.id,
+            slug: book.slug,
+            format: format,
+            remotePath: remotePath,
+            remoteSHA: asset.remoteSHA
+        )
+        let updatedBook = books.first(where: { $0.id == book.id }) ?? book
+        return ReaderLaunchTarget(book: updatedBook, format: format, fileURL: savedURL)
+    }
+
+    // MARK: - GitHub Sync
+
+    func syncFromGitHub(forceRefresh: Bool = false) async {
+        guard !isSyncing else { return }
+        isSyncing = true
+        errorMessage = nil
+        syncStatusMessage = "正在连接 \(repoConfig.displaySlug)..."
+        defer { isSyncing = false }
+
+        do {
+            let savedETag = forceRefresh ? nil : defaults.string(forKey: Self.etagKey)
+            let result = try await githubService.fetchCatalog(config: repoConfig, etag: savedETag)
+
+            if result.notModified {
+                lastSyncedAt = Date()
+                syncStatusMessage = "书库已是最新（\(repoConfig.displaySlug)）"
+                return
+            }
+
+            if let newETag = result.etag {
+                defaults.set(newETag, forKey: Self.etagKey)
+            }
+
+            var addedCount = 0
+            var updatedCount = 0
+
+            for descriptor in result.books {
+                if let existingIdx = books.firstIndex(where: { $0.slug == descriptor.slug }) {
+                    var book = books[existingIdx]
+                    var changed = false
+
+                    for (format, remoteFile) in descriptor.files {
+                        var ref = book.assets[format] ?? BookAssetRef(format: format)
+                        if ref.remoteRepoPath != remoteFile.path || ref.remoteSHA != remoteFile.sha {
+                            ref.remoteRepoPath = remoteFile.path
+                            ref.remoteSHA = remoteFile.sha
+                            book.assets[format] = ref
+                            changed = true
+                        }
+                    }
+
+                    books[existingIdx] = book
+
+                    // Auto-refresh book.json if remote SHA differs and this is a GitHub book (or already cached)
+                    if let jsonFile = descriptor.files[.json],
+                       let currentRef = book.assets[.json],
+                       currentRef.cachedSHA != jsonFile.sha,
+                       (book.source == .github || currentRef.cachedSHA != nil) {
+                        _ = try? await downloadAndCacheAsset(
+                            bookId: book.id,
+                            slug: book.slug,
+                            format: .json,
+                            remotePath: jsonFile.path,
+                            remoteSHA: jsonFile.sha
+                        )
+                        updatedCount += 1
+                    } else if changed {
+                        updatedCount += 1
+                    }
+                } else {
+                    // Brand-new book discovered on GitHub!
+                    var assets: [BookFormat: BookAssetRef] = [:]
+                    for (format, remoteFile) in descriptor.files {
+                        assets[format] = BookAssetRef(
+                            format: format,
+                            localRelativePath: nil,
+                            remoteRepoPath: remoteFile.path,
+                            remoteSHA: remoteFile.sha,
+                            cachedSHA: nil
+                        )
+                    }
+
+                    let prettySlug = descriptor.slug
+                        .replacingOccurrences(of: "-", with: " ")
+                        .capitalized
+
+                    let newBook = LibraryBook(
+                        id: "gh-\(descriptor.slug)",
+                        slug: descriptor.slug,
+                        titleEn: prettySlug,
+                        titleZh: "",
+                        authorEn: "",
+                        authorZh: "",
+                        edition: nil,
+                        source: .github,
+                        assets: assets,
+                        chapterCount: nil,
+                        enWords: nil,
+                        zhChars: nil,
+                        updatedAt: Date()
+                    )
+                    books.insert(newBook, at: 0)
+                    addedCount += 1
+
+                    // Automatically download primary format (book.json preferred) so metadata & offline reading work immediately
+                    let primary = newBook.primaryFormat
+                    if let remoteFile = descriptor.files[primary] {
+                        _ = try? await downloadAndCacheAsset(
+                            bookId: newBook.id,
+                            slug: newBook.slug,
+                            format: primary,
+                            remotePath: remoteFile.path,
+                            remoteSHA: remoteFile.sha
+                        )
+                    }
+                }
+            }
+
+            persistCatalog()
+            lastSyncedAt = Date()
+            if addedCount > 0 || updatedCount > 0 {
+                syncStatusMessage = "同步完成：新增 \(addedCount) 本，更新 \(updatedCount) 本"
+            } else {
+                syncStatusMessage = "已同步 \(result.books.count) 本书目（\(repoConfig.displaySlug)）"
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            syncStatusMessage = nil
+        }
+    }
+
+    func downloadAllFormats(for book: LibraryBook) async {
+        for (format, ref) in book.assets {
+            guard let remotePath = ref.remoteRepoPath else { continue }
+            if ref.isDownloaded && !ref.hasUpdate { continue }
+            _ = try? await downloadAndCacheAsset(
+                bookId: book.id,
+                slug: book.slug,
+                format: format,
+                remotePath: remotePath,
+                remoteSHA: ref.remoteSHA
+            )
+        }
+    }
+
+    private func downloadAndCacheAsset(
+        bookId: String,
+        slug: String,
+        format: BookFormat,
+        remotePath: String,
+        remoteSHA: String?
+    ) async throws -> URL {
+        let data = try await githubService.downloadFile(repoPath: remotePath, config: repoConfig)
+        let fileName = URL(fileURLWithPath: remotePath).lastPathComponent
+        let relativePath = "GitHub/\(slug)/\(fileName)"
+        let destination = libraryDir.appendingPathComponent(relativePath)
+
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: destination, options: [.atomic])
+
+        if let idx = books.firstIndex(where: { $0.id == bookId }) {
+            var book = books[idx]
+            var ref = book.assets[format] ?? BookAssetRef(format: format)
+            ref.localRelativePath = relativePath
+            ref.remoteRepoPath = remotePath
+            ref.remoteSHA = remoteSHA
+            ref.cachedSHA = remoteSHA ?? "downloaded"
+            book.assets[format] = ref
+            book.updatedAt = Date()
+
+            applyMetadata(from: destination, format: format, to: &book)
+            books[idx] = book
+            persistCatalog()
+        }
+
+        return destination
+    }
+
+    // MARK: - Local File Import (.json / .md / .html / .epub)
+
+    @discardableResult
+    func importLocalFile(from sourceURL: URL) throws -> LibraryBook {
+        guard let format = BookFormat.infer(from: sourceURL) else {
+            throw NSError(
+                domain: "LibraryStore",
+                code: 400,
+                userInfo: [NSLocalizedDescriptionKey: "不支持的文件类型，请导入 .json / .md / .html / .epub"]
+            )
+        }
+
+        let accessing = sourceURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { sourceURL.stopAccessingSecurityScopedResource() }
+        }
+
+        let importId = UUID().uuidString.prefix(8)
+        let fileName = sourceURL.lastPathComponent
+        let relativePath = "Imported/\(importId)/\(fileName)"
+        let destination = libraryDir.appendingPathComponent(relativePath)
+
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)
+        }
+        try FileManager.default.copyItem(at: sourceURL, to: destination)
+
+        let baseName = sourceURL.deletingPathExtension().lastPathComponent
+        var newBook = LibraryBook(
+            id: "local-\(importId)",
+            slug: "local-\(importId)",
+            titleEn: baseName,
+            titleZh: "",
+            authorEn: "",
+            authorZh: "",
+            edition: nil,
+            source: .imported,
+            assets: [
+                format: BookAssetRef(
+                    format: format,
+                    localRelativePath: relativePath,
+                    remoteRepoPath: nil,
+                    remoteSHA: nil,
+                    cachedSHA: "local"
+                )
+            ],
+            chapterCount: nil,
+            enWords: nil,
+            zhChars: nil,
+            updatedAt: Date()
+        )
+
+        applyMetadata(from: destination, format: format, to: &newBook)
+        books.insert(newBook, at: 0)
+        persistCatalog()
+        return newBook
+    }
+
+    func removeBook(_ book: LibraryBook) {
+        guard book.source != .bundled else { return }
+        for ref in book.assets.values {
+            if let rel = ref.localRelativePath {
+                let url = libraryDir.appendingPathComponent(rel)
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        books.removeAll { $0.id == book.id }
+        persistCatalog()
+    }
+
+    // MARK: - Metadata Extraction
+
+    private func applyMetadata(from fileURL: URL, format: BookFormat, to book: inout LibraryBook) {
+        switch format {
+        case .json:
+            if let data = try? Data(contentsOf: fileURL),
+               let parsed = try? JSONDecoder().decode(StructuredBook.self, from: data) {
+                book.titleEn = parsed.title.en
+                book.titleZh = parsed.title.zh
+                book.authorEn = parsed.author.en
+                book.authorZh = parsed.author.zh
+                book.edition = parsed.edition
+                book.chapterCount = parsed.stats?.chapterCount ?? parsed.chapters.count
+                book.enWords = parsed.stats?.enWords
+                book.zhChars = parsed.stats?.zhChars
+            }
+        case .epub:
+            if let pkg = try? EPUBParser.parse(epubURL: fileURL) {
+                let titleParts = pkg.title.components(separatedBy: " / ")
+                if titleParts.count == 2 {
+                    book.titleEn = titleParts[0].trimmingCharacters(in: .whitespaces)
+                    book.titleZh = titleParts[1].trimmingCharacters(in: .whitespaces)
+                } else if !pkg.title.isEmpty {
+                    book.titleEn = pkg.title
+                }
+                if !pkg.author.isEmpty {
+                    let authorParts = pkg.author.components(separatedBy: " / ")
+                    if authorParts.count == 2 {
+                        book.authorEn = authorParts[0].trimmingCharacters(in: .whitespaces)
+                        book.authorZh = authorParts[1].trimmingCharacters(in: .whitespaces)
+                    } else {
+                        book.authorEn = pkg.author
+                    }
+                }
+                book.chapterCount = pkg.spine.count
+            }
+        case .markdown:
+            if let text = try? String(contentsOf: fileURL, encoding: .utf8) {
+                let doc = BilingualMarkdownParser.parse(text)
+                if !doc.title.isEmpty {
+                    let parts = doc.title.components(separatedBy: " / ")
+                    if parts.count == 2 {
+                        book.titleEn = parts[0].trimmingCharacters(in: .whitespaces)
+                        book.titleZh = parts[1].trimmingCharacters(in: .whitespaces)
+                    } else {
+                        book.titleZh = doc.title
+                    }
+                }
+            }
+        case .html:
+            if let html = try? String(contentsOf: fileURL, encoding: .utf8),
+               let start = html.range(of: "<title>", options: .caseInsensitive),
+               let end = html.range(of: "</title>", options: .caseInsensitive, range: start.upperBound..<html.endIndex) {
+                let rawTitle = String(html[start.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let parts = rawTitle.components(separatedBy: " / ")
+                if parts.count == 2 {
+                    book.titleEn = parts[0].trimmingCharacters(in: .whitespaces)
+                    book.titleZh = parts[1].trimmingCharacters(in: .whitespaces)
+                } else if !rawTitle.isEmpty {
+                    book.titleEn = rawTitle
+                }
+            }
+        }
+    }
+
+    // MARK: - Bundled Sample Bootstrap
+
+    private func ensureBundledSamplePresent() {
+        let slug = "the-conquest-of-happiness"
+        let baseRel = "SampleBooks/\(slug)"
+
+        var bundledAssets: [BookFormat: BookAssetRef] = [:]
+        let candidates: [(BookFormat, String, String)] = [
+            (.json, "\(baseRel)/book.json", "\(slug)/dist/book.json"),
+            (.html, "\(baseRel)/The-Conquest-of-Happiness-Bilingual.html", "\(slug)/dist/The-Conquest-of-Happiness-Bilingual.html"),
+            (.epub, "\(baseRel)/The-Conquest-of-Happiness-Bilingual.epub", "\(slug)/dist/The-Conquest-of-Happiness-Bilingual.epub"),
+            (.markdown, "\(baseRel)/The-Conquest-of-Happiness-Bilingual.md", "\(slug)/The-Conquest-of-Happiness-Bilingual.md")
+        ]
+
+        if let resURL = Bundle.main.resourceURL {
+            for (format, rel, remotePath) in candidates {
+                let full = resURL.appendingPathComponent(rel)
+                if FileManager.default.fileExists(atPath: full.path) {
+                    bundledAssets[format] = BookAssetRef(
+                        format: format,
+                        localRelativePath: rel,
+                        remoteRepoPath: remotePath,
+                        remoteSHA: nil,
+                        cachedSHA: nil
+                    )
+                }
+            }
+        }
+
+        guard !bundledAssets.isEmpty else { return }
+
+        if let existingIdx = books.firstIndex(where: { $0.slug == slug }) {
+            var existing = books[existingIdx]
+            for (fmt, ref) in bundledAssets where existing.assets[fmt] == nil {
+                existing.assets[fmt] = ref
+            }
+            books[existingIdx] = existing
+            return
+        }
+
+        var sample = LibraryBook(
+            id: slug,
+            slug: slug,
+            titleEn: "The Conquest of Happiness",
+            titleZh: "幸福之路",
+            authorEn: "Bertrand Russell",
+            authorZh: "伯特兰·罗素",
+            edition: "London: George Allen & Unwin Ltd, 1930 / 1932",
+            source: .bundled,
+            assets: bundledAssets,
+            chapterCount: 18,
+            enWords: 57409,
+            zhChars: 87959,
+            updatedAt: Date()
+        )
+        if let resURL = Bundle.main.resourceURL,
+           let jsonRel = bundledAssets[.json]?.localRelativePath {
+            applyMetadata(from: resURL.appendingPathComponent(jsonRel), format: .json, to: &sample)
+        }
+        books.append(sample)
+        persistCatalog()
+    }
+
+    // MARK: - Persistence
+
+    private var catalogURL: URL {
+        documentsDir.appendingPathComponent(Self.catalogFileName)
+    }
+
+    private func loadCatalog() {
+        guard let data = try? Data(contentsOf: catalogURL),
+              let decoded = try? JSONDecoder().decode([LibraryBook].self, from: data) else {
+            books = []
+            return
+        }
+        books = decoded
+    }
+
+    private func persistCatalog() {
+        guard let data = try? JSONEncoder().encode(books) else { return }
+        try? data.write(to: catalogURL, options: [.atomic])
+    }
+}

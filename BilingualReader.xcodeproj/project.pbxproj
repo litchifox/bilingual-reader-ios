@@ -1,0 +1,473 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		530A8673E966023CD3820CF1 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95F1235D2948F2C91B4916C3 /* AppTheme.swift */; };
+		F96851360C32EA9207F38B3C /* BilingualReaderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13B693089E9D9FCD83885CA2 /* BilingualReaderApp.swift */; };
+		20AAB2C407544185EF19E937 /* EPUBReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15C2ECB43BFB51FCBFE19EC2 /* EPUBReaderView.swift */; };
+		B6C6738DFB9D1413B27F2FC4 /* EPUBReaderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BF14C72F2F660799BEF1282 /* EPUBReaderViewModel.swift */; };
+		4C102E383F0A09D2F8529696 /* HTMLReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7608A50D468BBB21CBBEB3 /* HTMLReaderView.swift */; };
+		498513A1112E40B7D3AE191F /* BlockRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFE4F5A1A7EDF227B315777C /* BlockRowView.swift */; };
+		9846C2907B091A20619B1CF5 /* FootnoteSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 928B43B1A87A58F377F0E92A /* FootnoteSheetView.swift */; };
+		DA9AF71C4A2465D7BB78D664 /* JSONReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F34FD4486A8603C909C94E85 /* JSONReaderView.swift */; };
+		422CF02F4490A1A2BADBFB98 /* JSONReaderViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5219FB80D5459F8A9AA55542 /* JSONReaderViewModel.swift */; };
+		390627FA1F1B9CDF919610E1 /* ReaderSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 956C85973A13CD260CBE3584 /* ReaderSettingsSheet.swift */; };
+		8949FF7C3C557EF675F9E75E /* TOCSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4239895F84DCFD5C088EC2DC /* TOCSheetView.swift */; };
+		B96B2DA5AC090D5D02A01820 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75884D62793F60590BDF7769 /* LibraryView.swift */; };
+		735A5F44B867D98511EAF3D1 /* MarkdownReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F5BC92BCDC081A61EC225E6 /* MarkdownReaderView.swift */; };
+		81AD0C91575C04CE44FAC330 /* BookSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E10909D9EF7910B384F5394 /* BookSchema.swift */; };
+		BD47F2F381FCE64810529CDC /* LibraryItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B953E8A5E8E5FD74F34EE83B /* LibraryItem.swift */; };
+		F7A5CC79A14BC45D85FF1E6B /* ReaderSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67704351BBC9ED963F1F649A /* ReaderSettings.swift */; };
+		D0F0798F93A5B7400A2FC775 /* ReadingProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D8FF02F58770560ECADB312 /* ReadingProgress.swift */; };
+		589EB0C6DBDFA3BCA117865B /* BilingualMarkdownParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658D1219232BBE7FE74E029B /* BilingualMarkdownParser.swift */; };
+		8066253ED5DC23F366FFD770 /* EPUBParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 419D429523FDC5D7C11F36DB /* EPUBParser.swift */; };
+		85B142D2C4AAC298B84E38D1 /* GitHubLibraryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB0D9F6B4CA25A00482B02E9 /* GitHubLibraryService.swift */; };
+		92DD64562FAC7B06C17F6D38 /* InlineMarkupParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD70CB585E656717E081E1BB /* InlineMarkupParser.swift */; };
+		AAC936EFEF7B049E50B3E70E /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C019C522D1590AA15AE77E9B /* LibraryStore.swift */; };
+		1219A15DFBC3B989D69F8A0F /* ProgressStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9F6E56A47B485BE37C71590 /* ProgressStore.swift */; };
+		59C8C8C5245C372160C2E992 /* ZIPExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE7AF5058F2A0730C4B3204F /* ZIPExtractor.swift */; };
+		25A5A5AE6F0F6C58F2554D35 /* InteractiveTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E42E215BFA6C96725DA9A71 /* InteractiveTextView.swift */; };
+		1B19CFE19810C855C560FAA0 /* ReaderWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9184D4405DFCCE97FECF73 /* ReaderWebView.swift */; };
+		9ED967D426369798107F98E9 /* SystemDictionarySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DF72C5CD790E0BE04D220AC /* SystemDictionarySheet.swift */; };
+		A003F52AD9246024BD3785C9 /* BilingualReaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90F41D6B9F8B99AEB4BED0C1 /* BilingualReaderTests.swift */; };
+		A550BC4E922859F1A85E36CC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9EBDF0F1F2CEF37AB9E66DAA /* Assets.xcassets */; };
+		BAFA5377663010586FB60F20 /* SampleBooks in Resources */ = {isa = PBXBuildFile; fileRef = 85132932246AFF5C9EEA0F5D /* SampleBooks */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		AB4EC8406B83C67D734F47B7 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1781F676DEDF5767F3243DB0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0A1D1B958922F39EFB59FFBA;
+			remoteInfo = BilingualReader;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		95F1235D2948F2C91B4916C3 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppTheme.swift"; path = "BilingualReader/App/AppTheme.swift"; sourceTree = SOURCE_ROOT; };
+		13B693089E9D9FCD83885CA2 /* BilingualReaderApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BilingualReaderApp.swift"; path = "BilingualReader/App/BilingualReaderApp.swift"; sourceTree = SOURCE_ROOT; };
+		15C2ECB43BFB51FCBFE19EC2 /* EPUBReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EPUBReaderView.swift"; path = "BilingualReader/Features/EPUBReader/EPUBReaderView.swift"; sourceTree = SOURCE_ROOT; };
+		7BF14C72F2F660799BEF1282 /* EPUBReaderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EPUBReaderViewModel.swift"; path = "BilingualReader/Features/EPUBReader/EPUBReaderViewModel.swift"; sourceTree = SOURCE_ROOT; };
+		BA7608A50D468BBB21CBBEB3 /* HTMLReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HTMLReaderView.swift"; path = "BilingualReader/Features/HTMLReader/HTMLReaderView.swift"; sourceTree = SOURCE_ROOT; };
+		CFE4F5A1A7EDF227B315777C /* BlockRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BlockRowView.swift"; path = "BilingualReader/Features/JSONReader/BlockRowView.swift"; sourceTree = SOURCE_ROOT; };
+		928B43B1A87A58F377F0E92A /* FootnoteSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FootnoteSheetView.swift"; path = "BilingualReader/Features/JSONReader/FootnoteSheetView.swift"; sourceTree = SOURCE_ROOT; };
+		F34FD4486A8603C909C94E85 /* JSONReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "JSONReaderView.swift"; path = "BilingualReader/Features/JSONReader/JSONReaderView.swift"; sourceTree = SOURCE_ROOT; };
+		5219FB80D5459F8A9AA55542 /* JSONReaderViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "JSONReaderViewModel.swift"; path = "BilingualReader/Features/JSONReader/JSONReaderViewModel.swift"; sourceTree = SOURCE_ROOT; };
+		956C85973A13CD260CBE3584 /* ReaderSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReaderSettingsSheet.swift"; path = "BilingualReader/Features/JSONReader/ReaderSettingsSheet.swift"; sourceTree = SOURCE_ROOT; };
+		4239895F84DCFD5C088EC2DC /* TOCSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TOCSheetView.swift"; path = "BilingualReader/Features/JSONReader/TOCSheetView.swift"; sourceTree = SOURCE_ROOT; };
+		75884D62793F60590BDF7769 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryView.swift"; path = "BilingualReader/Features/Library/LibraryView.swift"; sourceTree = SOURCE_ROOT; };
+		0F5BC92BCDC081A61EC225E6 /* MarkdownReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MarkdownReaderView.swift"; path = "BilingualReader/Features/MarkdownReader/MarkdownReaderView.swift"; sourceTree = SOURCE_ROOT; };
+		3E10909D9EF7910B384F5394 /* BookSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BookSchema.swift"; path = "BilingualReader/Models/BookSchema.swift"; sourceTree = SOURCE_ROOT; };
+		B953E8A5E8E5FD74F34EE83B /* LibraryItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryItem.swift"; path = "BilingualReader/Models/LibraryItem.swift"; sourceTree = SOURCE_ROOT; };
+		67704351BBC9ED963F1F649A /* ReaderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReaderSettings.swift"; path = "BilingualReader/Models/ReaderSettings.swift"; sourceTree = SOURCE_ROOT; };
+		1D8FF02F58770560ECADB312 /* ReadingProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReadingProgress.swift"; path = "BilingualReader/Models/ReadingProgress.swift"; sourceTree = SOURCE_ROOT; };
+		658D1219232BBE7FE74E029B /* BilingualMarkdownParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BilingualMarkdownParser.swift"; path = "BilingualReader/Services/BilingualMarkdownParser.swift"; sourceTree = SOURCE_ROOT; };
+		419D429523FDC5D7C11F36DB /* EPUBParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EPUBParser.swift"; path = "BilingualReader/Services/EPUBParser.swift"; sourceTree = SOURCE_ROOT; };
+		DB0D9F6B4CA25A00482B02E9 /* GitHubLibraryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GitHubLibraryService.swift"; path = "BilingualReader/Services/GitHubLibraryService.swift"; sourceTree = SOURCE_ROOT; };
+		AD70CB585E656717E081E1BB /* InlineMarkupParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "InlineMarkupParser.swift"; path = "BilingualReader/Services/InlineMarkupParser.swift"; sourceTree = SOURCE_ROOT; };
+		C019C522D1590AA15AE77E9B /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryStore.swift"; path = "BilingualReader/Services/LibraryStore.swift"; sourceTree = SOURCE_ROOT; };
+		E9F6E56A47B485BE37C71590 /* ProgressStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ProgressStore.swift"; path = "BilingualReader/Services/ProgressStore.swift"; sourceTree = SOURCE_ROOT; };
+		BE7AF5058F2A0730C4B3204F /* ZIPExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ZIPExtractor.swift"; path = "BilingualReader/Services/ZIPExtractor.swift"; sourceTree = SOURCE_ROOT; };
+		1E42E215BFA6C96725DA9A71 /* InteractiveTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "InteractiveTextView.swift"; path = "BilingualReader/UIKitBridges/InteractiveTextView.swift"; sourceTree = SOURCE_ROOT; };
+		6B9184D4405DFCCE97FECF73 /* ReaderWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReaderWebView.swift"; path = "BilingualReader/UIKitBridges/ReaderWebView.swift"; sourceTree = SOURCE_ROOT; };
+		9DF72C5CD790E0BE04D220AC /* SystemDictionarySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SystemDictionarySheet.swift"; path = "BilingualReader/UIKitBridges/SystemDictionarySheet.swift"; sourceTree = SOURCE_ROOT; };
+		90F41D6B9F8B99AEB4BED0C1 /* BilingualReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BilingualReaderTests.swift"; path = "BilingualReaderTests/BilingualReaderTests.swift"; sourceTree = SOURCE_ROOT; };
+		9EBDF0F1F2CEF37AB9E66DAA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = "BilingualReader/Resources/Assets.xcassets"; sourceTree = SOURCE_ROOT; };
+		85132932246AFF5C9EEA0F5D /* SampleBooks */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SampleBooks; path = "BilingualReader/Resources/SampleBooks"; sourceTree = SOURCE_ROOT; };
+		6A5DA83DD10F688F34F32A90 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = "BilingualReader/Info.plist"; sourceTree = SOURCE_ROOT; };
+		73AD16181FDDB7427288C6BD /* BilingualReader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BilingualReader.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		212EE3A16BE908750E82FA1B /* BilingualReaderTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BilingualReaderTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		07A1AD05F7D7C6BFCDB10022 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1AA980885BAD392B82BA0964 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		B9B8DBC97B2054281802674F = {
+			isa = PBXGroup;
+			children = (
+				0E5EA55B00962DCEB3E1F3C6 /* BilingualReader */,
+				D9850D234A9E849DA1B12BBE /* BilingualReaderTests */,
+				5C3301D8292DBACEA69EE035 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5C3301D8292DBACEA69EE035 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				73AD16181FDDB7427288C6BD /* BilingualReader.app */,
+				212EE3A16BE908750E82FA1B /* BilingualReaderTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		0E5EA55B00962DCEB3E1F3C6 /* BilingualReader */ = {
+			isa = PBXGroup;
+			children = (
+				95F1235D2948F2C91B4916C3 /* AppTheme.swift */,
+				13B693089E9D9FCD83885CA2 /* BilingualReaderApp.swift */,
+				15C2ECB43BFB51FCBFE19EC2 /* EPUBReaderView.swift */,
+				7BF14C72F2F660799BEF1282 /* EPUBReaderViewModel.swift */,
+				BA7608A50D468BBB21CBBEB3 /* HTMLReaderView.swift */,
+				CFE4F5A1A7EDF227B315777C /* BlockRowView.swift */,
+				928B43B1A87A58F377F0E92A /* FootnoteSheetView.swift */,
+				F34FD4486A8603C909C94E85 /* JSONReaderView.swift */,
+				5219FB80D5459F8A9AA55542 /* JSONReaderViewModel.swift */,
+				956C85973A13CD260CBE3584 /* ReaderSettingsSheet.swift */,
+				4239895F84DCFD5C088EC2DC /* TOCSheetView.swift */,
+				75884D62793F60590BDF7769 /* LibraryView.swift */,
+				0F5BC92BCDC081A61EC225E6 /* MarkdownReaderView.swift */,
+				3E10909D9EF7910B384F5394 /* BookSchema.swift */,
+				B953E8A5E8E5FD74F34EE83B /* LibraryItem.swift */,
+				67704351BBC9ED963F1F649A /* ReaderSettings.swift */,
+				1D8FF02F58770560ECADB312 /* ReadingProgress.swift */,
+				658D1219232BBE7FE74E029B /* BilingualMarkdownParser.swift */,
+				419D429523FDC5D7C11F36DB /* EPUBParser.swift */,
+				DB0D9F6B4CA25A00482B02E9 /* GitHubLibraryService.swift */,
+				AD70CB585E656717E081E1BB /* InlineMarkupParser.swift */,
+				C019C522D1590AA15AE77E9B /* LibraryStore.swift */,
+				E9F6E56A47B485BE37C71590 /* ProgressStore.swift */,
+				BE7AF5058F2A0730C4B3204F /* ZIPExtractor.swift */,
+				1E42E215BFA6C96725DA9A71 /* InteractiveTextView.swift */,
+				6B9184D4405DFCCE97FECF73 /* ReaderWebView.swift */,
+				9DF72C5CD790E0BE04D220AC /* SystemDictionarySheet.swift */,
+				9EBDF0F1F2CEF37AB9E66DAA /* Assets.xcassets */,
+				85132932246AFF5C9EEA0F5D /* SampleBooks */,
+				6A5DA83DD10F688F34F32A90 /* Info.plist */,
+			);
+			name = BilingualReader;
+			sourceTree = "<group>";
+		};
+		D9850D234A9E849DA1B12BBE /* BilingualReaderTests */ = {
+			isa = PBXGroup;
+			children = (
+				90F41D6B9F8B99AEB4BED0C1 /* BilingualReaderTests.swift */,
+			);
+			name = BilingualReaderTests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0A1D1B958922F39EFB59FFBA /* BilingualReader */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DB40933805980C92D8C8F5C8 /* Build configuration list for PBXNativeTarget "BilingualReader" */;
+			buildPhases = (
+				3A726B34EDBF293EE21C0635 /* Sources */,
+				07A1AD05F7D7C6BFCDB10022 /* Frameworks */,
+				068ABBD3FCE27411826A7997 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BilingualReader;
+			productName = BilingualReader;
+			productReference = 73AD16181FDDB7427288C6BD /* BilingualReader.app */;
+			productType = "com.apple.product-type.application";
+		};
+		6004276F8E7015E3B05986AB /* BilingualReaderTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 57DB7A789BF0E912A066D755 /* Build configuration list for PBXNativeTarget "BilingualReaderTests" */;
+			buildPhases = (
+				C6DE73A04D58DB0D5CB1C2F6 /* Sources */,
+				1AA980885BAD392B82BA0964 /* Frameworks */,
+				3D27A74A91230A0754A5B1CE /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0DF3D13D09EFCFF88BA956FE /* PBXTargetDependency */,
+			);
+			name = BilingualReaderTests;
+			productName = BilingualReaderTests;
+			productReference = 212EE3A16BE908750E82FA1B /* BilingualReaderTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		1781F676DEDF5767F3243DB0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					0A1D1B958922F39EFB59FFBA = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					6004276F8E7015E3B05986AB = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = 0A1D1B958922F39EFB59FFBA;
+					};
+				};
+			};
+			buildConfigurationList = 622013D7995FCF45560EF4B7 /* Build configuration list for PBXProject "BilingualReader" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = B9B8DBC97B2054281802674F;
+			productRefGroup = 5C3301D8292DBACEA69EE035 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				0A1D1B958922F39EFB59FFBA /* BilingualReader */,
+				6004276F8E7015E3B05986AB /* BilingualReaderTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		068ABBD3FCE27411826A7997 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A550BC4E922859F1A85E36CC /* Assets.xcassets in Resources */,
+				BAFA5377663010586FB60F20 /* SampleBooks in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3D27A74A91230A0754A5B1CE /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3A726B34EDBF293EE21C0635 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				530A8673E966023CD3820CF1 /* AppTheme.swift in Sources */,
+				F96851360C32EA9207F38B3C /* BilingualReaderApp.swift in Sources */,
+				20AAB2C407544185EF19E937 /* EPUBReaderView.swift in Sources */,
+				B6C6738DFB9D1413B27F2FC4 /* EPUBReaderViewModel.swift in Sources */,
+				4C102E383F0A09D2F8529696 /* HTMLReaderView.swift in Sources */,
+				498513A1112E40B7D3AE191F /* BlockRowView.swift in Sources */,
+				9846C2907B091A20619B1CF5 /* FootnoteSheetView.swift in Sources */,
+				DA9AF71C4A2465D7BB78D664 /* JSONReaderView.swift in Sources */,
+				422CF02F4490A1A2BADBFB98 /* JSONReaderViewModel.swift in Sources */,
+				390627FA1F1B9CDF919610E1 /* ReaderSettingsSheet.swift in Sources */,
+				8949FF7C3C557EF675F9E75E /* TOCSheetView.swift in Sources */,
+				B96B2DA5AC090D5D02A01820 /* LibraryView.swift in Sources */,
+				735A5F44B867D98511EAF3D1 /* MarkdownReaderView.swift in Sources */,
+				81AD0C91575C04CE44FAC330 /* BookSchema.swift in Sources */,
+				BD47F2F381FCE64810529CDC /* LibraryItem.swift in Sources */,
+				F7A5CC79A14BC45D85FF1E6B /* ReaderSettings.swift in Sources */,
+				D0F0798F93A5B7400A2FC775 /* ReadingProgress.swift in Sources */,
+				589EB0C6DBDFA3BCA117865B /* BilingualMarkdownParser.swift in Sources */,
+				8066253ED5DC23F366FFD770 /* EPUBParser.swift in Sources */,
+				85B142D2C4AAC298B84E38D1 /* GitHubLibraryService.swift in Sources */,
+				92DD64562FAC7B06C17F6D38 /* InlineMarkupParser.swift in Sources */,
+				AAC936EFEF7B049E50B3E70E /* LibraryStore.swift in Sources */,
+				1219A15DFBC3B989D69F8A0F /* ProgressStore.swift in Sources */,
+				59C8C8C5245C372160C2E992 /* ZIPExtractor.swift in Sources */,
+				25A5A5AE6F0F6C58F2554D35 /* InteractiveTextView.swift in Sources */,
+				1B19CFE19810C855C560FAA0 /* ReaderWebView.swift in Sources */,
+				9ED967D426369798107F98E9 /* SystemDictionarySheet.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C6DE73A04D58DB0D5CB1C2F6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A003F52AD9246024BD3785C9 /* BilingualReaderTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0DF3D13D09EFCFF88BA956FE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0A1D1B958922F39EFB59FFBA /* BilingualReader */;
+			targetProxy = AB4EC8406B83C67D734F47B7 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		B21FEA8B361C5074C004CF32 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		8E292DFB9EE8E9971CDBFCB8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		34DF6A7E6D98345F05C7A306 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BilingualReader/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.litchifox.bilingualreader;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		9B7B5D544DDCC2218D3FEFF4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BilingualReader/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.litchifox.bilingualreader;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		8DBCDBCACAB436E1470F6382 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.litchifox.bilingualreader.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BilingualReader.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/BilingualReader";
+			};
+			name = Debug;
+		};
+		8262C5F9CDA69A38A385BAA8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.litchifox.bilingualreader.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BilingualReader.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/BilingualReader";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		622013D7995FCF45560EF4B7 /* Build configuration list for PBXProject "BilingualReader" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B21FEA8B361C5074C004CF32 /* Debug */,
+				8E292DFB9EE8E9971CDBFCB8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DB40933805980C92D8C8F5C8 /* Build configuration list for PBXNativeTarget "BilingualReader" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				34DF6A7E6D98345F05C7A306 /* Debug */,
+				9B7B5D544DDCC2218D3FEFF4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		57DB7A789BF0E912A066D755 /* Build configuration list for PBXNativeTarget "BilingualReaderTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8DBCDBCACAB436E1470F6382 /* Debug */,
+				8262C5F9CDA69A38A385BAA8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 1781F676DEDF5767F3243DB0 /* Project object */;
+}

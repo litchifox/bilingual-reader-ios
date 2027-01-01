@@ -1383,4 +1383,45 @@ final class BilingualReaderTests: XCTestCase {
         XCTAssertEqual(legacy.resolvedPDFPageRects[0].pageIndex, 5)
         XCTAssertEqual(legacy.resolvedPDFPageRects[0].rects, [[12, 34, 100, 16]])
     }
+
+    func testTextHighlightSlicingAndBilingualTextHelpers() {
+        let hl = TextHighlight(
+            bookId: "b1",
+            format: .json,
+            chapterIndex: 0,
+            chapterId: "ch1",
+            chapterTitle: "Ch 1",
+            blockId: "p1",
+            language: "en",
+            utf16Start: 10,
+            utf16Length: 15, // [10, 25)
+            color: .green,
+            quote: "selected phrase",
+            note: "note"
+        )
+
+        // Slice completely before highlight -> nil
+        XCTAssertNil(hl.sliced(offset: 0, sliceLength: 10))
+        // Slice completely after highlight -> nil
+        XCTAssertNil(hl.sliced(offset: 25, sliceLength: 20))
+        // Slice overlapping start and end -> clamped to local range
+        let mid = hl.sliced(offset: 15, sliceLength: 8) // covers [15, 23) -> local [0, 8)
+        XCTAssertEqual(mid?.utf16Start, 0)
+        XCTAssertEqual(mid?.utf16Length, 8)
+        XCTAssertEqual(mid?.note, "note")
+        XCTAssertEqual(mid?.format, .json)
+
+        // Sequence helper passes through unchanged when offset == 0
+        XCTAssertEqual([hl].sliced(offset: 0, sliceLength: 50), [hl])
+
+        // BilingualText helpers
+        let both = BilingualText(en: "Chapter 1", zh: "第一章")
+        XCTAssertEqual(both.preferredChinese, "第一章")
+        XCTAssertEqual(both.text(for: .en), "Chapter 1")
+        XCTAssertEqual(both.text(for: .zh), "第一章")
+        XCTAssertEqual(both.text(for: .bilingual), "第一章")
+
+        let enOnly = BilingualText(en: "Only English", zh: "")
+        XCTAssertEqual(enOnly.preferredChinese, "Only English")
+    }
 }

@@ -59,3 +59,30 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   ```
   Actions 将在 `macos-15` 上构建 `arm64` Release 未签名 `.ipa`，自动上传 Workflow Artifact 并创建带 `.ipa` 和 `.sha256` 附件的 GitHub Release。
 - **手动触发构建**：在 GitHub 仓库 `Actions → Release Unsigned IPA → Run workflow` 中随时构建并下载 `.ipa` 产物。
+
+## 项目结构
+
+```text
+BilingualReader/
+├── App/                      # 应用入口与导航协调（BilingualReaderApp）
+├── Core/
+│   ├── Models/               # 领域模型（书籍结构、书架条目、设置、进度、标注、语音、EPUB/AsciiDoc AST）
+│   ├── Parsing/              # 解析器（EPUB / ZIP / Markdown / AsciiDoc）
+│   ├── Persistence/          # 本地持久化与备份（LibraryStore/、ProgressStore、AnnotationStore、ReadingStatsStore、KeychainStore、BackupService）
+│   ├── Services/             # 业务服务（GitHubLibraryService、Speech/ 朗读与音频引擎）
+│   └── Utilities/            # 纯文本与通用工具（SpeechTextCleaner）
+├── DesignSystem/             # 主题调色板、字体排版工厂与行内标记渲染（AppTheme、ReaderTypography、InlineMarkupParser）
+├── Features/
+│   ├── Library/              # 书架、书卡、分类与仓库/备份设置、阅读统计
+│   ├── Readers/
+│   │   ├── JSON/             # 结构化 JSON 主阅读器、分页引擎、全文检索、目录与段落行
+│   │   ├── EPUB/             # EPUB 3 阅读器与 ViewModel
+│   │   ├── PDF/              # 原生 PDFKit 阅读器、大纲与搜索弹窗
+│   │   ├── HTML/             # 预编译 HTML 阅读器
+│   │   ├── Markdown/         # 双语 Markdown 阅读器与节点视图
+│   │   ├── AsciiDoc/         # 双语 AsciiDoc 阅读器与节点视图
+│   │   └── Shared/           # 跨格式共享阅读组件（底部栏、设置/脚注/标注弹窗、源码视图、划词工具栏等）
+│   └── Speech/               # 朗读控制条、语音设置与高音质音色下载引导
+├── UIKitBridges/             # UIKit / WebKit 桥接（InteractiveTextView、ReaderWebView + Scripts、SystemDictionarySheet）
+└── Resources/                # Assets.xcassets 与内置双语样书
+```

@@ -21,6 +21,45 @@ def collect_swift_files(base: Path) -> list[str]:
     return files
 
 
+def build_group_tree(root: str, entries: list[tuple[str, str, str]]) -> tuple[str, list[str]]:
+    """Mirror the on-disk folder layout as nested PBXGroups.
+
+    `entries` are (root-relative path, file ref id, display name). Returns the
+    children lines of the root group and the definitions of all nested groups.
+    """
+    children: dict[str, list[tuple[int, str, str]]] = {"": []}
+
+    def ensure_dir(d: str) -> None:
+        if d in children:
+            return
+        children[d] = []
+        parent = d.rsplit("/", 1)[0] if "/" in d else ""
+        ensure_dir(parent)
+        children[parent].append((0, make_id(f"GROUP:{root}/{d}"), d.rsplit("/", 1)[-1]))
+
+    for rel, ref_id, name in entries:
+        sub = Path(rel).relative_to(root).parent.as_posix()
+        d = "" if sub == "." else sub
+        ensure_dir(d)
+        children[d].append((1, ref_id, name))
+
+    def render(items: list[tuple[int, str, str]]) -> str:
+        # Groups first, then files; each alphabetically.
+        return "\n".join(
+            f"\t\t\t\t{i} /* {n} */," for _, i, n in sorted(items, key=lambda x: (x[0], x[2].lower()))
+        )
+
+    defs = []
+    for d in sorted(k for k in children if k):
+        gid = make_id(f"GROUP:{root}/{d}")
+        name = d.rsplit("/", 1)[-1]
+        defs.append(
+            f'\t\t{gid} /* {name} */ = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n{render(children[d])}\n'
+            f'\t\t\t);\n\t\t\tname = "{name}";\n\t\t\tsourceTree = "<group>";\n\t\t}};'
+        )
+    return render(children[""]), defs
+
+
 def main() -> None:
     app_sources = collect_swift_files(ROOT / "BilingualReader")
     test_sources = collect_swift_files(ROOT / "BilingualReaderTests")
@@ -123,17 +162,19 @@ def main() -> None:
         f'\t\t{samples_build_id} /* SampleBooks in Resources */ = {{isa = PBXBuildFile; fileRef = {samples_ref_id} /* SampleBooks */; }};'
     )
 
-    app_group_children = "\n".join(
-        [f'\t\t\t\t{ref_id} /* {name} */,' for ref_id, name in app_file_ref_ids]
-        + [
-            f'\t\t\t\t{assets_ref_id} /* Assets.xcassets */,',
-            f'\t\t\t\t{samples_ref_id} /* SampleBooks */,',
-            f'\t\t\t\t{info_plist_ref_id} /* Info.plist */,',
-        ]
-    )
-    tests_group_children = "\n".join(
-        [f'\t\t\t\t{ref_id} /* {name} */,' for ref_id, name in test_file_ref_ids]
-    )
+    app_entries = [
+        (rel, ref_id, name) for rel, (ref_id, name) in zip(app_sources, app_file_ref_ids)
+    ] + [
+        ("BilingualReader/Resources/Assets.xcassets", assets_ref_id, "Assets.xcassets"),
+        ("BilingualReader/Resources/SampleBooks", samples_ref_id, "SampleBooks"),
+        ("BilingualReader/Info.plist", info_plist_ref_id, "Info.plist"),
+    ]
+    test_entries = [
+        (rel, ref_id, name) for rel, (ref_id, name) in zip(test_sources, test_file_ref_ids)
+    ]
+    app_group_children, app_subgroups = build_group_tree("BilingualReader", app_entries)
+    tests_group_children, test_subgroups = build_group_tree("BilingualReaderTests", test_entries)
+    subgroup_defs = "\n".join(app_subgroups + test_subgroups)
     app_sources_list = "\n".join(
         [f'\t\t\t\t{bf_id} /* {name} in Sources */,' for bf_id, name in app_source_build_ids]
     )
@@ -219,6 +260,7 @@ def main() -> None:
 \t\t\tname = BilingualReaderTests;
 \t\t\tsourceTree = "<group>";
 \t\t}};
+{subgroup_defs}
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */

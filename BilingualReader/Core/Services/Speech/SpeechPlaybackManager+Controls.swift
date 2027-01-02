@@ -6,17 +6,14 @@ extension SpeechPlaybackManager {
     func togglePlayPause() {
         guard isActive else { return }
         if activeSource == .hostedAudio {
-            guard let player = audioPlayer else { return }
+            guard hostedAudioEngine.hasActivePlayer else { return }
             if isPlaying {
-                player.pause()
+                hostedAudioEngine.pause(saveCurrentTime: audioCurrentTime, for: activeAudioTrack?.id)
                 isPlaying = false
                 isPaused = true
-                if let trackId = activeAudioTrack?.id {
-                    saveAudioPosition(audioCurrentTime, for: trackId)
-                }
             } else {
                 audioErrorMessage = nil
-                player.playImmediately(atRate: Float(speedMultiplier))
+                hostedAudioEngine.resume(atRate: Float(speedMultiplier))
                 isPlaying = true
                 isPaused = false
             }
@@ -25,13 +22,12 @@ extension SpeechPlaybackManager {
         }
 
         if isPlaying {
-            synthesizer.pauseSpeaking(at: .word)
+            ttsEngine.pause()
             isPlaying = false
             isPaused = true
             updateNowPlayingInfo()
         } else if isPaused {
-            if synthesizer.isPaused {
-                synthesizer.continueSpeaking()
+            if ttsEngine.continueSpeaking() {
                 isPlaying = true
                 isPaused = false
                 updateNowPlayingInfo()
@@ -96,9 +92,9 @@ extension SpeechPlaybackManager {
         audioErrorMessage = nil
         queue = []
         queueIndex = 0
-        sleepTimerTask?.cancel()
-        sleepTimerTask = nil
-        sleepRemainingSeconds = nil
+        sleepTimer.cancel { [weak self] _ in
+            self?.sleepRemainingSeconds = nil
+        }
         sleepTimerOption = .off
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }

@@ -1,8 +1,5 @@
-import CryptoKit
 import Foundation
 import Observation
-import PDFKit
-import UIKit
 
 @MainActor
 @Observable
@@ -16,6 +13,8 @@ final class LibraryStore {
     let libraryDir: URL
     let defaults: UserDefaults
     let githubService: GitHubLibraryService
+    let importer: LocalBookImporter
+    let syncService: LibrarySyncService
 
     var books: [LibraryBook] = []
     var isSyncing = false
@@ -51,6 +50,8 @@ final class LibraryStore {
         self.libraryDir = docs.appendingPathComponent("Library", isDirectory: true)
         self.defaults = defaults
         self.githubService = githubService
+        self.importer = LocalBookImporter(libraryDir: self.libraryDir)
+        self.syncService = LibrarySyncService(githubService: githubService, libraryDir: self.libraryDir)
 
         var loadedConfig = GitHubRepoConfig()
         var fallbackMemoryToken: String?
@@ -234,8 +235,36 @@ final class LibraryStore {
     }
 
     static func computeFileFingerprint(url: URL) -> String? {
-        guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil }
-        let digest = SHA256.hash(data: data)
-        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        LocalBookImporter.computeFileFingerprint(url: url)
+    }
+
+    // MARK: - Local File Import & Removal
+
+    @discardableResult
+    func importLocalFile(from sourceURL: URL) throws -> LibraryBook {
+        let outcome = try importer.importFile(
+            from: sourceURL,
+            existingBooks: books,
+            resolveLocalURL: { [weak self] book, format in
+                self?.localFileURL(for: book, format: format)
+            }
+        )
+        switch outcome {
+        case .updatedExisting(let idx, let updated):
+            books[idx] = updated
+            persistCatalog()
+            return updated
+        case .insertedNew(let newBook):
+            books.insert(newBook, at: 0)
+            persistCatalog()
+            return newBook
+        }
+    }
+
+    func removeBook(_ book: LibraryBook) {
+        guard book.source != .bundled else { return }
+        importer.removeBookFiles(for: book)
+        books.removeAll { $0.id == book.id }
+        persistCatalog()
     }
 }

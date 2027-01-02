@@ -12,7 +12,7 @@ extension LibraryStore {
 
         do {
             let savedETag = forceRefresh ? nil : defaults.string(forKey: Self.etagKey)
-            let result = try await githubService.fetchCatalog(config: repoConfig, etag: savedETag)
+            let result = try await syncService.fetchCatalog(config: repoConfig, etag: savedETag)
 
             if result.notModified {
                 lastSyncedAt = Date()
@@ -28,88 +28,35 @@ extension LibraryStore {
             var updatedCount = 0
 
             for descriptor in result.books {
-                let resolvedAudioTracks = await resolveRemoteAudioTracks(for: descriptor)
+                let resolvedAudioTracks = await syncService.resolveRemoteAudioTracks(for: descriptor, config: repoConfig)
                 if let existingIdx = books.firstIndex(where: { $0.slug == descriptor.slug }) {
-                    var book = books[existingIdx]
-                    var changed = false
+                    let merge = LibrarySyncService.mergeDescriptor(
+                        descriptor,
+                        resolvedAudioTracks: resolvedAudioTracks,
+                        into: books[existingIdx]
+                    )
+                    books[existingIdx] = merge.updatedBook
 
-                    for (format, remoteFile) in descriptor.files {
-                        var ref = book.assets[format] ?? BookAssetRef(format: format)
-                        if ref.remoteRepoPath != remoteFile.path || ref.remoteSHA != remoteFile.sha {
-                            ref.remoteRepoPath = remoteFile.path
-                            ref.remoteSHA = remoteFile.sha
-                            book.assets[format] = ref
-                            changed = true
-                        }
-                    }
-
-                    let mergedTracks = mergeAudioTracks(existing: book.audioTracks, remote: resolvedAudioTracks)
-                    if mergedTracks != book.audioTracks
-                        || book.audioManifestPath != descriptor.audioManifestPath
-                        || book.audioManifestSHA != descriptor.audioManifestSHA {
-                        book.audioTracks = mergedTracks
-                        book.audioManifestPath = descriptor.audioManifestPath
-                        book.audioManifestSHA = descriptor.audioManifestSHA
-                        changed = true
-                    }
-
-                    books[existingIdx] = book
-
-                    // Auto-refresh book.json if remote SHA differs and this is a GitHub book (or already cached)
-                    if let jsonFile = descriptor.files[.json],
-                       let currentRef = book.assets[.json],
-                       currentRef.cachedSHA != jsonFile.sha,
-                       (book.source == .github || currentRef.cachedSHA != nil) {
+                    if let jsonFile = merge.jsonRefreshTarget {
                         _ = try? await downloadAndCacheAsset(
-                            bookId: book.id,
-                            slug: book.slug,
+                            bookId: merge.updatedBook.id,
+                            slug: merge.updatedBook.slug,
                             format: .json,
                             remotePath: jsonFile.path,
                             remoteSHA: jsonFile.sha
                         )
                         updatedCount += 1
-                    } else if changed {
+                    } else if merge.metadataChanged {
                         updatedCount += 1
                     }
                 } else {
-                    // Brand-new book discovered on GitHub!
-                    var assets: [BookFormat: BookAssetRef] = [:]
-                    for (format, remoteFile) in descriptor.files {
-                        assets[format] = BookAssetRef(
-                            format: format,
-                            localRelativePath: nil,
-                            remoteRepoPath: remoteFile.path,
-                            remoteSHA: remoteFile.sha,
-                            cachedSHA: nil
-                        )
-                    }
-
-                    let prettySlug = descriptor.slug
-                        .replacingOccurrences(of: "-", with: " ")
-                        .capitalized
-
-                    let newBook = LibraryBook(
-                        id: "gh-\(descriptor.slug)",
-                        slug: descriptor.slug,
-                        titleEn: prettySlug,
-                        titleZh: "",
-                        authorEn: "",
-                        authorZh: "",
-                        edition: nil,
-                        source: .github,
-                        assets: assets,
-                        chapterCount: nil,
-                        enWords: nil,
-                        zhChars: nil,
-                        updatedAt: Date(),
-                        audioTracks: resolvedAudioTracks,
-                        audioManifestPath: descriptor.audioManifestPath,
-                        audioManifestSHA: descriptor.audioManifestSHA
+                    let newBook = LibrarySyncService.makeNewRemoteBook(
+                        from: descriptor,
+                        resolvedAudioTracks: resolvedAudioTracks
                     )
                     books.insert(newBook, at: 0)
                     addedCount += 1
 
-                    // Automatically download primary format (book.json preferred; never auto-download large PDFs)
                     let primary = newBook.primaryFormat
                     if primary != .pdf, let remoteFile = descriptor.files[primary] {
                         _ = try? await downloadAndCacheAsset(
@@ -158,13 +105,11 @@ extension LibraryStore {
         remotePath: String,
         remoteSHA: String?
     ) async throws -> URL {
-        let data = try await githubService.downloadFile(repoPath: remotePath, config: repoConfig)
-        let fileName = URL(fileURLWithPath: remotePath).lastPathComponent
-        let relativePath = "GitHub/\(slug)/\(fileName)"
-        let destination = libraryDir.appendingPathComponent(relativePath)
-
-        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: destination, options: [.atomic])
+        let (relativePath, destination) = try await syncService.downloadAndStoreAsset(
+            slug: slug,
+            remotePath: remotePath,
+            config: repoConfig
+        )
 
         if let idx = books.firstIndex(where: { $0.id == bookId }) {
             var book = books[idx]
@@ -176,12 +121,11 @@ extension LibraryStore {
             book.assets[format] = ref
             book.updatedAt = Date()
 
-            applyMetadata(from: destination, format: format, to: &book)
+            BookMetadataExtractor.applyMetadata(from: destination, format: format, libraryDir: libraryDir, to: &book)
             books[idx] = book
             persistCatalog()
         }
 
         return destination
     }
-
 }

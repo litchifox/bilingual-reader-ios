@@ -1,29 +1,7 @@
 import SwiftUI
 import UIKit
 
-enum ReaderTheme: String, CaseIterable, Codable, Identifiable, Sendable {
-    case light
-    case sepia
-    case dark
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .light: return "白"
-        case .sepia: return "纸"
-        case .dark: return "暗"
-        }
-    }
-
-    var fullName: String {
-        switch self {
-        case .light: return "纯白"
-        case .sepia: return "暖纸"
-        case .dark: return "深暗"
-        }
-    }
-
+extension ReaderTheme {
     var colorScheme: ColorScheme {
         switch self {
         case .light, .sepia: return .light
@@ -73,6 +51,13 @@ enum ReaderTheme: String, CaseIterable, Codable, Identifiable, Sendable {
                 codeBackground: UIColor(hex: 0x1A1A1E)
             )
         }
+    }
+}
+
+@MainActor
+extension ReaderSettings {
+    var palette: ThemePalette {
+        theme.palette
     }
 }
 

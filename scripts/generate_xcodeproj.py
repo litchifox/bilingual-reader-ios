@@ -104,6 +104,8 @@ def main() -> None:
     samples_ref_id = make_id("FILEREF_SAMPLEBOOKS")
     samples_build_id = make_id("BUILDFILE_SAMPLEBOOKS")
     info_plist_ref_id = make_id("FILEREF_INFOPLIST")
+    base_xcconfig_ref_id = make_id("FILEREF_BASE_XCCONFIG")
+    config_group_id = make_id("GROUP_CONFIG")
 
     build_files = []
     file_refs = []
@@ -147,6 +149,9 @@ def main() -> None:
     )
     file_refs.append(
         f'\t\t{info_plist_ref_id} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = "BilingualReader/Info.plist"; sourceTree = SOURCE_ROOT; }};'
+    )
+    file_refs.append(
+        f'\t\t{base_xcconfig_ref_id} /* Base.xcconfig */ = {{isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Base.xcconfig; path = "Config/Base.xcconfig"; sourceTree = SOURCE_ROOT; }};'
     )
     file_refs.append(
         f'\t\t{app_product_id} /* BilingualReader.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BilingualReader.app; sourceTree = BUILT_PRODUCTS_DIR; }};'
@@ -231,8 +236,17 @@ def main() -> None:
 \t\t\tchildren = (
 \t\t\t\t{app_group_id} /* BilingualReader */,
 \t\t\t\t{tests_group_id} /* BilingualReaderTests */,
+\t\t\t\t{config_group_id} /* Config */,
 \t\t\t\t{products_group_id} /* Products */,
 \t\t\t);
+\t\t\tsourceTree = "<group>";
+\t\t}};
+\t\t{config_group_id} /* Config */ = {{
+\t\t\tisa = PBXGroup;
+\t\t\tchildren = (
+\t\t\t\t{base_xcconfig_ref_id} /* Base.xcconfig */,
+\t\t\t);
+\t\t\tname = Config;
 \t\t\tsourceTree = "<group>";
 \t\t}};
 \t\t{products_group_id} /* Products */ = {{
@@ -387,11 +401,11 @@ def main() -> None:
 /* Begin XCBuildConfiguration section */
 \t\t{proj_debug_id} /* Debug */ = {{
 \t\t\tisa = XCBuildConfiguration;
+\t\t\tbaseConfigurationReference = {base_xcconfig_ref_id} /* Base.xcconfig */;
 \t\t\tbuildSettings = {{
 \t\t\t\tALWAYS_SEARCH_USER_PATHS = NO;
 \t\t\t\tCLANG_ENABLE_MODULES = YES;
 \t\t\t\tCLANG_ENABLE_OBJC_ARC = YES;
-\t\t\t\tCODE_SIGN_STYLE = Automatic;
 \t\t\t\tCOPY_PHASE_STRIP = NO;
 \t\t\t\tDEBUG_INFORMATION_FORMAT = dwarf;
 \t\t\t\tENABLE_TESTABILITY = YES;
@@ -408,11 +422,11 @@ def main() -> None:
 \t\t}};
 \t\t{proj_release_id} /* Release */ = {{
 \t\t\tisa = XCBuildConfiguration;
+\t\t\tbaseConfigurationReference = {base_xcconfig_ref_id} /* Base.xcconfig */;
 \t\t\tbuildSettings = {{
 \t\t\t\tALWAYS_SEARCH_USER_PATHS = NO;
 \t\t\t\tCLANG_ENABLE_MODULES = YES;
 \t\t\t\tCLANG_ENABLE_OBJC_ARC = YES;
-\t\t\t\tCODE_SIGN_STYLE = Automatic;
 \t\t\t\tCOPY_PHASE_STRIP = NO;
 \t\t\t\tDEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 \t\t\t\tENABLE_NS_ASSERTIONS = NO;
@@ -426,10 +440,10 @@ def main() -> None:
 \t\t}};
 \t\t{app_debug_id} /* Debug */ = {{
 \t\t\tisa = XCBuildConfiguration;
+\t\t\tbaseConfigurationReference = {base_xcconfig_ref_id} /* Base.xcconfig */;
 \t\t\tbuildSettings = {{
 \t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 \t\t\t\tASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-\t\t\t\tCODE_SIGN_STYLE = Automatic;
 \t\t\t\tCURRENT_PROJECT_VERSION = 1;
 \t\t\t\tGENERATE_INFOPLIST_FILE = NO;
 \t\t\t\tINFOPLIST_FILE = BilingualReader/Info.plist;
@@ -438,7 +452,7 @@ def main() -> None:
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t);
 \t\t\t\tMARKETING_VERSION = 1.0.0;
-\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.litchifox.bilingualreader;
+\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_IDENTIFIER)";
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 \t\t\t\tSWIFT_EMIT_LOC_STRINGS = YES;
@@ -448,10 +462,10 @@ def main() -> None:
 \t\t}};
 \t\t{app_release_id} /* Release */ = {{
 \t\t\tisa = XCBuildConfiguration;
+\t\t\tbaseConfigurationReference = {base_xcconfig_ref_id} /* Base.xcconfig */;
 \t\t\tbuildSettings = {{
 \t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 \t\t\t\tASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-\t\t\t\tCODE_SIGN_STYLE = Automatic;
 \t\t\t\tCURRENT_PROJECT_VERSION = 1;
 \t\t\t\tGENERATE_INFOPLIST_FILE = NO;
 \t\t\t\tINFOPLIST_FILE = BilingualReader/Info.plist;
@@ -460,7 +474,7 @@ def main() -> None:
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t);
 \t\t\t\tMARKETING_VERSION = 1.0.0;
-\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.litchifox.bilingualreader;
+\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_IDENTIFIER)";
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 \t\t\t\tSWIFT_EMIT_LOC_STRINGS = YES;
@@ -470,16 +484,16 @@ def main() -> None:
 \t\t}};
 \t\t{tests_debug_id} /* Debug */ = {{
 \t\t\tisa = XCBuildConfiguration;
+\t\t\tbaseConfigurationReference = {base_xcconfig_ref_id} /* Base.xcconfig */;
 \t\t\tbuildSettings = {{
 \t\t\t\tBUNDLE_LOADER = "$(TEST_HOST)";
-\t\t\t\tCODE_SIGN_STYLE = Automatic;
 \t\t\t\tGENERATE_INFOPLIST_FILE = YES;
 \t\t\t\tLD_RUNPATH_SEARCH_PATHS = (
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t\t"@loader_path/Frameworks",
 \t\t\t\t);
-\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.litchifox.bilingualreader.tests;
+\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = "$(TESTS_BUNDLE_IDENTIFIER)";
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 \t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";
@@ -489,16 +503,16 @@ def main() -> None:
 \t\t}};
 \t\t{tests_release_id} /* Release */ = {{
 \t\t\tisa = XCBuildConfiguration;
+\t\t\tbaseConfigurationReference = {base_xcconfig_ref_id} /* Base.xcconfig */;
 \t\t\tbuildSettings = {{
 \t\t\t\tBUNDLE_LOADER = "$(TEST_HOST)";
-\t\t\t\tCODE_SIGN_STYLE = Automatic;
 \t\t\t\tGENERATE_INFOPLIST_FILE = YES;
 \t\t\t\tLD_RUNPATH_SEARCH_PATHS = (
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t\t"@loader_path/Frameworks",
 \t\t\t\t);
-\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.litchifox.bilingualreader.tests;
+\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = "$(TESTS_BUNDLE_IDENTIFIER)";
 \t\t\t\tPRODUCT_NAME = "$(TARGET_NAME)";
 \t\t\t\tSUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 \t\t\t\tTARGETED_DEVICE_FAMILY = "1,2";

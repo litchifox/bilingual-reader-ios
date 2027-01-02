@@ -34,6 +34,9 @@
 ## 编译与运行
 
 ```bash
+# 本地真机签名可选覆盖（不会进入 Git，重跑 generate_xcodeproj.py 后自动保留）
+cp Config/Local.xcconfig.example Config/Local.xcconfig
+
 # 如需在增删 Swift 文件后重新生成工程
 python3 scripts/generate_xcodeproj.py
 
@@ -69,9 +72,9 @@ BilingualReader/
 │   ├── Models/               # 领域模型（书籍结构、书架条目、设置、进度、标注、语音、EPUB/AsciiDoc AST）
 │   ├── Parsing/              # 解析器（EPUB / ZIP / Markdown / AsciiDoc）
 │   ├── Persistence/          # 本地持久化与备份（LibraryStore/、ProgressStore、AnnotationStore、ReadingStatsStore、KeychainStore、BackupService）
-│   ├── Services/             # 业务服务（GitHubLibraryService、Speech/ 朗读与音频引擎）
+│   ├── Services/             # 业务服务（GitHubLibraryService、Library/ 导入同步与元数据服务、Speech/ 朗读状态与引擎）
 │   └── Utilities/            # 纯文本与通用工具（SpeechTextCleaner）
-├── DesignSystem/             # 主题调色板、字体排版工厂与行内标记渲染（AppTheme、ReaderTypography、InlineMarkupParser）
+├── DesignSystem/             # 主题调色板、字体/高亮 UI 扩展、排版工厂与行内标记渲染（单向依赖 Core）
 ├── Features/
 │   ├── Library/              # 书架、书卡、分类与仓库/备份设置、阅读统计
 │   ├── Readers/

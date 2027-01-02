@@ -1,10 +1,26 @@
+import CryptoKit
 import Foundation
 
-extension LibraryStore {
-    // MARK: - Local File Import (.json / .md / .html / .epub)
+/// Handles local file import, SHA-256 fingerprinting, deduplication cleanup, and disk removal.
+struct LocalBookImporter: Sendable {
+    enum ImportOutcome {
+        case updatedExisting(index: Int, book: LibraryBook)
+        case insertedNew(LibraryBook)
+    }
 
-    @discardableResult
-    func importLocalFile(from sourceURL: URL) throws -> LibraryBook {
+    let libraryDir: URL
+
+    static func computeFileFingerprint(url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil }
+        let digest = SHA256.hash(data: data)
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func importFile(
+        from sourceURL: URL,
+        existingBooks: [LibraryBook],
+        resolveLocalURL: (LibraryBook, BookFormat) -> URL?
+    ) throws -> ImportOutcome {
         guard let format = BookFormat.infer(from: sourceURL) else {
             throw NSError(
                 domain: "LibraryStore",
@@ -33,16 +49,15 @@ extension LibraryStore {
 
         // Reuse existing local book entry if the exact same file fingerprint was already imported
         if let fingerprint,
-           let existingIdx = books.firstIndex(where: { $0.contentFingerprint == fingerprint }) {
-            let existingBook = books[existingIdx]
+           let existingIdx = existingBooks.firstIndex(where: { $0.contentFingerprint == fingerprint }) {
+            var existingBook = existingBooks[existingIdx]
             let existingAsset = existingBook.assets[format]
 
-            if let existingLocalURL = localFileURL(for: existingBook, format: format) {
-                // Existing cached copy is intact: remove the newly copied duplicate file/folder to avoid disk bloat
+            if resolveLocalURL(existingBook, format) != nil {
+                // Existing cached copy is intact: remove newly copied duplicate folder to avoid disk bloat
                 try? FileManager.default.removeItem(at: destination.deletingLastPathComponent())
-                _ = existingLocalURL
             } else {
-                // Old copy was missing or this is a new format ref: clean up stale path if any and keep the new copy
+                // Old copy was missing or this is a new format ref: clean up stale path if any and keep new copy
                 if let staleRel = existingAsset?.localRelativePath, staleRel != relativePath {
                     let staleURL = libraryDir.appendingPathComponent(staleRel)
                     try? FileManager.default.removeItem(at: staleURL)
@@ -51,7 +66,7 @@ extension LibraryStore {
                         try? FileManager.default.removeItem(at: staleParent)
                     }
                 }
-                books[existingIdx].assets[format] = BookAssetRef(
+                existingBook.assets[format] = BookAssetRef(
                     format: format,
                     localRelativePath: relativePath,
                     remoteRepoPath: existingAsset?.remoteRepoPath,
@@ -59,9 +74,8 @@ extension LibraryStore {
                     cachedSHA: "local"
                 )
             }
-            books[existingIdx].updatedAt = Date()
-            persistCatalog()
-            return books[existingIdx]
+            existingBook.updatedAt = Date()
+            return .updatedExisting(index: existingIdx, book: existingBook)
         }
 
         let stableSlug = fingerprint.map { "local-\($0.prefix(12))" } ?? "local-\(importId)"
@@ -91,22 +105,16 @@ extension LibraryStore {
             contentFingerprint: fingerprint
         )
 
-        applyMetadata(from: destination, format: format, to: &newBook)
-        books.insert(newBook, at: 0)
-        persistCatalog()
-        return newBook
+        BookMetadataExtractor.applyMetadata(from: destination, format: format, libraryDir: libraryDir, to: &newBook)
+        return .insertedNew(newBook)
     }
 
-    func removeBook(_ book: LibraryBook) {
-        guard book.source != .bundled else { return }
+    func removeBookFiles(for book: LibraryBook) {
         for ref in book.assets.values {
             if let rel = ref.localRelativePath {
                 let url = libraryDir.appendingPathComponent(rel)
                 try? FileManager.default.removeItem(at: url)
             }
         }
-        books.removeAll { $0.id == book.id }
-        persistCatalog()
     }
-
 }

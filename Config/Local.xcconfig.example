@@ -1,0 +1,7 @@
+// Copy this file to Config/Local.xcconfig (ignored by Git) to override local signing settings.
+// Regenerating BilingualReader.xcodeproj will keep referencing Config/Base.xcconfig automatically.
+
+// DEVELOPMENT_TEAM = YOUR_APPLE_TEAM_ID
+// APP_BUNDLE_IDENTIFIER = com.yourname.bilingualreader
+// TESTS_BUNDLE_IDENTIFIER = com.yourname.bilingualreader.tests
+// CODE_SIGN_STYLE = Automatic

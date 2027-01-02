@@ -80,9 +80,6 @@ extension SpeechPlaybackManager {
 
     func previewVoice(language: SpeechLanguage) {
         activateAudioSession()
-        if previewSynthesizer.isSpeaking {
-            previewSynthesizer.stopSpeaking(at: .immediate)
-        }
         let sample: String
         switch language {
         case .en:
@@ -90,15 +87,14 @@ extension SpeechPlaybackManager {
         case .zh:
             sample = "在现代世界里，人理应感到幸福，生活应当充满兴致与从容。"
         }
-        let utterance = AVSpeechUtterance(string: sample)
-        utterance.voice = resolveVoice(for: language)
-        utterance.rate = SpeechTextCleaner.avSpeechRate(forSpeedMultiplier: speedMultiplier)
-        previewSynthesizer.speak(utterance)
+        ttsEngine.preview(
+            text: sample,
+            voice: resolveVoice(for: language),
+            rate: SpeechTextCleaner.avSpeechRate(forSpeedMultiplier: speedMultiplier)
+        )
     }
 
     func stopPreview() {
-        if previewSynthesizer.isSpeaking {
-            previewSynthesizer.stopSpeaking(at: .immediate)
-        }
+        ttsEngine.stopPreview()
     }
 }

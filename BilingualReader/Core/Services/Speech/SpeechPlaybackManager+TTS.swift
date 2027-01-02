@@ -50,11 +50,7 @@ extension SpeechPlaybackManager {
     // MARK: - Internal Engines
 
     func stopTTSInternally() {
-        isCancellingInternally = true
-        if synthesizer.isSpeaking || synthesizer.isPaused {
-            synthesizer.stopSpeaking(at: .immediate)
-        }
-        isCancellingInternally = false
+        ttsEngine.stop()
     }
 
     func rebuildQueueKeepingCurrentBlock() {
@@ -95,15 +91,13 @@ extension SpeechPlaybackManager {
         currentBlockIndex = item.blockIndex
         currentLanguage = item.language
 
-        let utterance = AVSpeechUtterance(string: item.text)
-        utterance.voice = resolveVoice(for: item.language)
-        utterance.rate = SpeechTextCleaner.avSpeechRate(forSpeedMultiplier: speedMultiplier)
-        utterance.preUtteranceDelay = 0.08
-        utterance.postUtteranceDelay = 0.24
-
         isPlaying = true
         isPaused = false
-        synthesizer.speak(utterance)
+        ttsEngine.speak(
+            text: item.text,
+            voice: resolveVoice(for: item.language),
+            rate: SpeechTextCleaner.avSpeechRate(forSpeedMultiplier: speedMultiplier)
+        )
         updateNowPlayingInfo()
     }
 

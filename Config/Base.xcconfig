@@ -1,0 +1,9 @@
+// Shared build & signing defaults (committed to Git).
+// Copy Config/Local.xcconfig.example to Config/Local.xcconfig for local signing overrides.
+
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+APP_BUNDLE_IDENTIFIER = com.litchifox.bilingualreader
+TESTS_BUNDLE_IDENTIFIER = com.litchifox.bilingualreader.tests
+
+#include? "Local.xcconfig"

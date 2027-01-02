@@ -112,23 +112,14 @@ extension SpeechPlaybackManager {
     }
 
     func configureSleepTimer() {
-        sleepTimerTask?.cancel()
-        sleepTimerTask = nil
-        sleepRemainingSeconds = nil
-
-        guard sleepTimerOption.rawValue > 0 else { return }
-        var remaining = sleepTimerOption.rawValue * 60
-        sleepRemainingSeconds = remaining
-
-        sleepTimerTask = Task { [weak self] in
-            while remaining > 0 {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard !Task.isCancelled else { return }
-                remaining -= 1
+        sleepTimer.start(
+            minutes: sleepTimerOption.rawValue,
+            onTick: { [weak self] remaining in
                 self?.sleepRemainingSeconds = remaining
+            },
+            onExpired: { [weak self] in
+                self?.stop()
             }
-            guard !Task.isCancelled else { return }
-            self?.stop()
-        }
+        )
     }
 }

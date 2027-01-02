@@ -5,17 +5,17 @@ import Observation
 
 @MainActor
 @Observable
-final class SpeechPlaybackManager: NSObject {
+final class SpeechPlaybackManager {
     private static let speedKey = "com.litchifox.bilingualreader.speech.speed.v1"
     private static let enVoiceKey = "com.litchifox.bilingualreader.speech.enVoice.v1"
     private static let zhVoiceKey = "com.litchifox.bilingualreader.speech.zhVoice.v1"
     private static let langModeKey = "com.litchifox.bilingualreader.speech.langMode.v1"
     private static let preferHostedAudioKey = "com.litchifox.bilingualreader.speech.preferHostedAudio.v1"
-    static let audioPositionsKey = "com.litchifox.bilingualreader.speech.audioPositions.v1"
 
-    let synthesizer = AVSpeechSynthesizer()
-    let previewSynthesizer = AVSpeechSynthesizer()
-    let defaults: UserDefaults
+    private let defaults: UserDefaults
+    let ttsEngine: TTSSpeechEngine
+    let hostedAudioEngine: HostedAudioEngine
+    let sleepTimer: SleepTimerController
 
     var activeSource: AudioPlaybackSource = .systemTTS
     var isActive = false
@@ -52,7 +52,7 @@ final class SpeechPlaybackManager: NSObject {
             defaults.set(speedMultiplier, forKey: Self.speedKey)
             if isActive && isPlaying {
                 if activeSource == .hostedAudio {
-                    audioPlayer?.rate = Float(speedMultiplier)
+                    hostedAudioEngine.setRate(Float(speedMultiplier))
                     updateNowPlayingInfo()
                 } else {
                     restartCurrentItem()
@@ -99,17 +99,17 @@ final class SpeechPlaybackManager: NSObject {
     var allBlocks: [SpeakableBlock] = []
     var queue: [SpeechQueueItem] = []
     var queueIndex: Int = 0
-    var isCancellingInternally = false
-    var sleepTimerTask: Task<Void, Never>?
 
-    var audioPlayer: AVPlayer?
-    var timeObserverToken: Any?
-    var statusObservation: NSKeyValueObservation?
-    var endObserver: NSObjectProtocol?
-    var lastPersistedAudioTick: Double = -10
-
-    init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard,
+        ttsEngine: TTSSpeechEngine? = nil,
+        hostedAudioEngine: HostedAudioEngine? = nil,
+        sleepTimer: SleepTimerController? = nil
+    ) {
         self.defaults = defaults
+        self.ttsEngine = ttsEngine ?? TTSSpeechEngine()
+        self.hostedAudioEngine = hostedAudioEngine ?? HostedAudioEngine(defaults: defaults)
+        self.sleepTimer = sleepTimer ?? SleepTimerController()
 
         let savedSpeed = defaults.double(forKey: Self.speedKey)
         self.speedMultiplier = savedSpeed > 0 ? savedSpeed : 1.0
@@ -130,27 +130,19 @@ final class SpeechPlaybackManager: NSObject {
         self.selectedEnglishVoiceId = defaults.string(forKey: Self.enVoiceKey) ?? ""
         self.selectedChineseVoiceId = defaults.string(forKey: Self.zhVoiceKey) ?? ""
 
-        super.init()
-        synthesizer.delegate = self
+        bindEngineCallbacks()
         configureRemoteCommands()
     }
-}
 
-extension SpeechPlaybackManager: AVSpeechSynthesizerDelegate {
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in
-            guard let self, self.isActive, self.activeSource == .systemTTS, !self.isCancellingInternally else { return }
+    private func bindEngineCallbacks() {
+        ttsEngine.onUtteranceFinished = { [weak self] in
+            guard let self, self.isActive, self.activeSource == .systemTTS else { return }
             self.queueIndex += 1
             self.speakCurrentQueueItem()
         }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            if !self.isCancellingInternally && self.activeSource == .systemTTS {
-                self.isPlaying = false
-            }
+        ttsEngine.onExternalCancel = { [weak self] in
+            guard let self, self.activeSource == .systemTTS else { return }
+            self.isPlaying = false
         }
     }
 }

@@ -60,7 +60,12 @@ extension LibraryStore {
         )
         if let resURL = Bundle.main.resourceURL,
            let jsonRel = bundledAssets[.json]?.localRelativePath {
-            applyMetadata(from: resURL.appendingPathComponent(jsonRel), format: .json, to: &sample)
+            BookMetadataExtractor.applyMetadata(
+                from: resURL.appendingPathComponent(jsonRel),
+                format: .json,
+                libraryDir: libraryDir,
+                to: &sample
+            )
         }
         books.append(sample)
         persistCatalog()
